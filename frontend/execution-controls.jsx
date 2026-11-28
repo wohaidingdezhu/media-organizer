@@ -3,9 +3,10 @@ import {flushSync} from 'react-dom';
 import {createRoot} from 'react-dom/client';
 
 export function ExecutionControls({state, actions}) {
-  const locked = state.busy || state.submitting;
+  const locked = state.busy || state.submitting || state.checking;
   const feedback = state.submitting ? '正在提交文件操作，请稍候…'
-    : state.hasPreview && state.busy ? '文件操作状态正在更新，当前清单暂不能提交。可以取消并稍后重新预览。' : '';
+    : state.checking ? state.waiting
+      : state.hasPreview && state.busy ? '文件操作状态正在更新，当前清单暂不能提交。可以取消并稍后重新预览。' : '';
   return <>
     <div className="pager">
       <button id="execution-previous" type="button" disabled={locked || state.page === 0} onClick={actions.previous}>上一页确认清单</button>
@@ -19,7 +20,7 @@ export function ExecutionControls({state, actions}) {
       我已核对文件与目标位置
     </label>
     <div className="actions">
-      <button id="execution-cancel" type="button" disabled={state.submitting} onClick={actions.cancel}>取消</button>
+      <button id="execution-cancel" type="button" disabled={state.submitting} onClick={actions.cancel}>{state.checking ? '取消等待' : '取消'}</button>
       <button id="execution-start" type="button" className="primary"
         disabled={locked || !state.available || !state.confirmed} onClick={actions.submit}>
         {state.submitting ? '正在提交…' : '确认执行'}

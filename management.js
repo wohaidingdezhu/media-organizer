@@ -8,8 +8,8 @@ async function previewTrashItem(item){
   if(saving||operating)return;
   if(!mediaAvailable||mediaIds[item.path]!==item.id||handledTrash.has(item.path)){error('此文件暂不能清理，请重新扫描或检查操作记录。');return;}
   const session=pictureSession;
-  await previewOperation('trash',false,false,false,[item.id]);
-  if(session===pictureSession&&!$('execution').open&&$('picture-viewer').open&&!$('error').hidden)setPictureError($('error').textContent);
+  const result=await previewOperation('trash',false,false,false,[item.id]);
+  if(result?.error&&session===pictureSession&&!$('execution').open&&$('picture-viewer').open)setPictureError(result.error);
 }
 function bundleReviewIds(info=bundleReviewInfo){return info?(info.media_ids||info.photo_ids):[];}
 function bundleReviewKind(info=bundleReviewInfo){return info?.media_kind||'照片';}
@@ -179,22 +179,28 @@ $('choose-destination').onclick=async()=>{
 };
 let executionPage=0, executionKeeper='', executionRowsView, executionControlsView;
 let executionConfirmed=false,executionSubmitting=false;
+// Cancelling abandons only this check; its response must not affect a later dialog.
+let executionChecking=false,executionCheckRevision=0,executionCheckTimer=null,executionCheckMode='',executionWaiting='';
+function clearExecutionWait(){
+  if(executionCheckTimer!==null&&typeof clearInterval==='function')clearInterval(executionCheckTimer);
+  executionCheckTimer=null;executionWaiting='';
+}
 function syncExecutionControls(){
   if(!executionControlsView)executionControlsView=mountExecutionControls($('execution-controls'),{
     previous:()=>changeExecutionPage(-1),next:()=>changeExecutionPage(1),
     confirm:checked=>{
-      if(executionSubmitting||saving||operating||!executionPreview?.token)return;
+      if(executionSubmitting||executionChecking||saving||operating||!executionPreview?.token)return;
       executionConfirmed=checked;syncExecutionControls();
     },
     cancel:()=>cancelExecution(),submit:()=>submitExecution(),
   });
   const result=executionPreview,pages=Math.max(1,Math.ceil(((result?.items?.length||0)+(result?.skipped?.length||0))/100));
-  executionControlsView({busy:saving||operating,submitting:executionSubmitting,confirmed:executionConfirmed,
+  executionControlsView({busy:saving||operating,submitting:executionSubmitting,checking:executionChecking,waiting:executionWaiting,confirmed:executionConfirmed,
     hasPreview:!!result,available:!!result?.token,page:executionPage,pages,
-    pageLabel:`确认清单第 ${executionPage+1}/${pages} 页 · 共 ${result?.items?.length||0} 项${result?.mode==='trash'?'待清理':'复制'}、${result?.skipped?.length||0} 项未加入`});
+    pageLabel:executionChecking?'正在核对确认清单…':`确认清单第 ${executionPage+1}/${pages} 页 · 共 ${result?.items?.length||0} 项${result?.mode==='trash'?'待清理':'复制'}、${result?.skipped?.length||0} 项未加入`});
 }
 function renderExecutionPreview(){
-  const result=executionPreview;if(!result)return;
+  const result=executionPreview||(executionChecking?{items:[],skipped:[]}:null);if(!result)return;
   const pages=Math.max(1,Math.ceil((result.items.length+(result.skipped||[]).length)/100));
   executionPage=Math.max(0,Math.min(executionPage,pages-1));
   if(!executionRowsView)executionRowsView=mountExecutionPreview($('execution-items'));
@@ -206,17 +212,38 @@ function changeExecutionPage(change){
   executionPage+=change;renderExecutionPreview();$('execution-items').scrollTop=0;
 }
 async function previewOperation(mode,bundle=false,photoBundle=false,quick=false,explicitIds=null,keeper=''){
-  if(executionSubmitting||operating||saving||!quick&&!(explicitIds?explicitIds.length:selected.size))return;
-  saving=true;error();$('notice').textContent='正在检查文件和目标位置…';render();
+  if(executionSubmitting||executionChecking||operating||saving||!quick&&!(explicitIds?explicitIds.length:selected.size))return;
+  const revision=++executionCheckRevision,began=Date.now();
+  executionChecking=true;executionCheckMode=mode;executionPreview=null;executionConfirmed=false;executionPage=0;executionKeeper='';
+  saving=true;error();$('notice').textContent='正在检查文件和目标位置…';
+  $('execution-title').textContent='正在核对文件和目标位置';
+  $('execution-summary').textContent=quick?'正在核对本次整理范围…':`${explicitIds?.length||selected.size} 个文件 · 正在核对`;
+  $('execution-help').textContent='当前只读核对，尚未执行复制或回收。可取消等待并保留勾选；后台只读核对可能继续完成。';
+  const waiting=()=>{
+    if(revision!==executionCheckRevision||!executionChecking)return;
+    executionWaiting=`正在核对 · 已等待 ${Math.floor((Date.now()-began)/1000)} 秒。大文件完整校验可能较慢；可取消等待，勾选会保留。`;
+    syncExecutionControls();
+  };
   try{
-    executionPreview=await api(quick?'api/operations/quick-preview':'api/operations/preview',quick?{destination:$('quick-destination').value.trim(),all_batches:$('quick-all-batches').checked}:{mode,bundle,photo_bundle:photoBundle,ids:explicitIds||[...selected],destination:$('destination').value.trim()});
+    render();renderExecutionPreview();waiting();
+    if(typeof setInterval==='function')executionCheckTimer=setInterval(waiting,1000);
+    if(!$('execution').open)$('execution').showModal();
+    const result=await api(quick?'api/operations/quick-preview':'api/operations/preview',quick?{destination:$('quick-destination').value.trim(),all_batches:$('quick-all-batches').checked}:{mode,bundle,photo_bundle:photoBundle,ids:explicitIds||[...selected],destination:$('destination').value.trim()});
+    if(revision!==executionCheckRevision||!executionChecking)return;
+    executionChecking=false;clearExecutionWait();executionPreview=result;
     $('execution-help').textContent=mode==='trash'?'只将清单中的文件移到系统废纸篓 / 回收站，可恢复。其他文件保持原位置；若中途失败，停止后续项，请查看操作记录。':'只复制清单中的文件并保留原件；若中途失败，保留已成功项并停止后续项，请查看操作记录。';
     $('execution-title').textContent=quick?'确认省心整理（复制并保留原件）':photoBundle?'确认照片和配套文件整组复制':bundle?'确认影片和附件整组复制':mode==='copy'?'确认复制到分类目录':'确认移到废纸篓 / 回收站';
     $('execution-summary').textContent=`${executionPreview.items.length} 个文件 · ${fileSize(executionPreview.bytes)} · ${mode==='copy'?'复制后保留原件，目标副本使用 SHA-256 校验':'移到系统废纸篓 / 回收站，可通过文件管理器恢复'}`;
     executionKeeper=keeper;executionPage=0;executionConfirmed=false;renderExecutionPreview();
     if(quick&&typeof updateQuickIssues==='function')updateQuickIssues(executionPreview);
-    $('execution').showModal();$('notice').textContent='检查完成，请核对整份清单；可翻页查看全部确认项。';
-  }catch(err){executionPreview=null;error(err.message);$('notice').textContent='';}finally{saving=false;render();syncExecutionControls();}
+    $('notice').textContent='检查完成，请核对整份清单；可翻页查看全部确认项。';
+  }catch(err){
+    if(revision!==executionCheckRevision)return;
+    executionPreview=null;$('execution').close();error(err.message);$('notice').textContent='检查未完成，勾选已保留；处理原因后可重新预览。';
+    return {error:err.message};
+  }finally{
+    if(revision===executionCheckRevision){executionChecking=false;clearExecutionWait();saving=false;render();syncExecutionControls();}
+  }
 }
 $('copy-files').onclick=()=>previewOperation('copy');$('trash-files').onclick=()=>previewOperation('trash');
 $('copy-bundles').onclick=()=>previewOperation('copy',true);
@@ -225,7 +252,10 @@ $('quick-preview').onclick=()=>previewOperation('copy',false,false,true);
 $('quick-choose').onclick=async()=>{if(operating||saving)return;saving=true;render();try{const result=await api('api/operations/destination',{});if(result.destination)$('quick-destination').value=result.destination;}catch(err){error(err.message);}finally{saving=false;render();}};
 function notifyReview(type,detail){if(typeof CustomEvent==='function'&&typeof window!=='undefined'&&typeof window.dispatchEvent==='function')window.dispatchEvent(new CustomEvent(type,{detail}));}
 function cancelPreview(){
-  const mode=executionPreview?.mode;executionPreview=null;executionConfirmed=false;executionPage=0;
+  const checking=executionChecking,mode=executionPreview?.mode||(checking?executionCheckMode:'');
+  executionCheckRevision++;executionChecking=false;clearExecutionWait();
+  executionPreview=null;executionConfirmed=false;executionPage=0;
+  if(checking){saving=false;render();}
   $('notice').textContent='已取消预览，未执行文件操作。';syncExecutionControls();
   if(mode)notifyReview('media-review-cancelled',{mode});
 }
