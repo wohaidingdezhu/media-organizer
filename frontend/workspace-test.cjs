@@ -172,7 +172,7 @@ async function verifyDuplicates() {
     assert.equal(requests[0].payload.ids.length, 200);
     assert(!requests[0].payload.ids.includes(items[0].id));
     finish();
-    await until(() => node('execution').open, 'existing confirmation opens once');
+    await until(() => node('execution').open && !dom.window.eval('saving'), 'existing confirmation opens once');
     assert(node('execution-start').disabled, 'the operation still requires confirmation');
     assert(node('execution-items').textContent.includes(items[0].path));
     node('execution-next').click();
@@ -205,7 +205,7 @@ async function verifyWorkspace() {
     const preview = calls.filter(call => call.path === 'api/operations/preview');
     assert.deepEqual(preview.map(call => call.payload.ids), [[items[0].id]]);
     finish();
-    await until(() => node('execution').open, 'single photo goes through confirmation');
+    await until(() => node('execution').open && !dom.window.eval('saving'), 'single photo goes through confirmation');
     node('execution-cancel').click();
     node('advanced-options').open = true;
     node('storage-panel').open = true;
@@ -351,6 +351,51 @@ async function verifyOrganizedCopyCards() {
   }
 }
 
+async function verifyCancellablePreviewWait() {
+  const ui = fixture(photos, 'photos.html');
+  const {dom, calls, errors} = ui, {document} = dom.window;
+  const node = id => get(document, id);
+  try {
+    await until(() => document.querySelector('#photo-wall input')?.disabled === false, 'photo list ready');
+    dom.window.eval('selected=new Set(data.items.slice(0,200).map(item=>item.id));render()');
+    const before = dom.window.eval('JSON.stringify([...selected])');
+    node('trash-files').click();
+    assert(node('execution').open, 'slow checks show the React dialog immediately');
+    assert(node('execution-error').textContent.includes('正在核对'));
+    assert(node('execution-help').textContent.includes('后台只读核对可能继续'));
+    assert(node('execution-confirm').disabled && node('execution-start').disabled);
+    assert.equal(node('execution-cancel').textContent, '取消等待');
+    node('execution-cancel').click();
+    assert(!node('execution').open && !dom.window.eval('saving'));
+    ui.finish();
+    await pause(20);
+    assert(!node('execution').open, 'cancelled late success cannot reopen the modal');
+    assert.equal(dom.window.eval('JSON.stringify([...selected])'), before);
+
+    node('trash-files').click();
+    const cancel = new dom.window.Event('cancel', {cancelable:true});
+    node('execution').dispatchEvent(cancel);
+    assert(cancel.defaultPrevented && !node('execution').open);
+    ui.failPreview('旧请求连接中断');
+    await pause(20);
+    assert(node('error').hidden, 'old error is ignored after Escape');
+
+    node('trash-files').click();
+    ui.failPreview('模拟磁盘断连');
+    await until(() => !node('execution').open && !dom.window.eval('saving'), 'failed check releases controls');
+    assert(node('error').textContent.includes('模拟磁盘断连'));
+    assert.equal(dom.window.eval('JSON.stringify([...selected])'), before);
+    node('trash-files').click();
+    ui.finish();
+    await until(() => node('execution').open && !dom.window.eval('saving'), 'explicit retry reaches confirmation');
+    assert(!node('execution-confirm').checked && node('execution-start').disabled);
+    assert.equal(calls.filter(call => call.path === 'api/operations/start').length, 0);
+    assert.deepEqual(errors, []);
+  } finally {
+    dom.window.close();
+  }
+}
+
 async function verifyPendingSubmission() {
   const ui = fixture(photos, 'photos.html');
   const {dom, calls, errors} = ui, {document} = dom.window;
@@ -360,7 +405,7 @@ async function verifyPendingSubmission() {
     document.querySelector('#photo-wall input').click();
     document.querySelector('#photo-wall [data-trash-id]').click();
     ui.finish();
-    await until(() => node('execution').open, 'single-photo confirmation');
+    await until(() => node('execution').open && !dom.window.eval('saving'), 'single-photo confirmation');
     node('execution-confirm').click();
     assert(!node('execution-start').disabled);
     node('execution-start').click();
@@ -404,7 +449,7 @@ async function verifyExternalBatchConfirmation() {
   async function openPreview() {
     document.querySelector('#photo-wall [data-trash-id]').click();
     ui.finish();
-    await until(() => node('execution').open, 'React confirmation ready');
+    await until(() => node('execution').open && !dom.window.eval('saving'), 'React confirmation ready');
   }
   try {
     await until(() => document.querySelector('#photo-wall input')?.disabled === false, 'photo row ready');
@@ -464,7 +509,7 @@ async function verifyLargeConfirmation() {
     await until(() => calls.some(call => call.path === 'api/operations/quick-preview'), 'quick preview request');
     ui.finish({mode:'copy', quick:true, queue:true, batch_count:25, items:files, skipped,
       groups:[{notes:['请核对样例日期']}], bytes:100 * 1024 ** 3, token:'generated-only'});
-    await until(() => node('execution').open, 'large confirmation opens');
+    await until(() => node('execution').open && !dom.window.eval('saving'), 'large confirmation opens');
     const initialWalks = walks;
     assert(initialWalks > 0);
     assert(node('execution-summary').textContent.includes('100.00 GB'));
@@ -872,7 +917,7 @@ async function verifyOperationRecovery() {
   }
 }
 
-(async () => { await verifyDuplicates(); await verifyWorkspace(); await verifyOperationProgress(); await verifyOperationRecovery(); await verifyBatchFolderReviewContext(); await verifyPhotoViewerFallback(); await verifyPhotoViewerActions(); await verifyBasketControls(); await verifyWallUserControls(); await verifyLargeConfirmation(); await verifyExternalBatchConfirmation(); await verifyPendingSubmission(); await verifyResultNavigation(); await verifyOrganizedCopyCards(); })().catch(error => {
+(async () => { await verifyDuplicates(); await verifyWorkspace(); await verifyOperationProgress(); await verifyOperationRecovery(); await verifyBatchFolderReviewContext(); await verifyPhotoViewerFallback(); await verifyPhotoViewerActions(); await verifyBasketControls(); await verifyWallUserControls(); await verifyLargeConfirmation(); await verifyExternalBatchConfirmation(); await verifyCancellablePreviewWait(); await verifyPendingSubmission(); await verifyResultNavigation(); await verifyOrganizedCopyCards(); })().catch(error => {
   console.error(error);
   process.exitCode = 1;
 });
