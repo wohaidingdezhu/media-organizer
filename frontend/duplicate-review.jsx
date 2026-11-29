@@ -5,13 +5,13 @@ import {createRoot} from 'react-dom/client';
 const groupsPerPage = 10;
 const membersPerPage = 50;
 
-function DuplicateMember({item, kept, disabled, handled, mediaId, onKeep, formatSize, openMedia, trash, photo, comparePhoto}) {
+function DuplicateMember({item, kept, disabled, handled, mediaId, onKeep, formatSize, openMedia, trash, photo, comparePhoto, pending}) {
   const [opening, setOpening] = useState(false);
   const openLock = useRef(false);
   const [brokenPhoto, setBrokenPhoto] = useState('');
   const photoSource = /^previews\/[A-Za-z0-9_-]+\.png$/.test(photo?.preview) ? photo.preview : '';
   async function open(action) {
-    if (openLock.current || disabled || handled || !mediaId) return;
+    if (openLock.current || pending || disabled || handled || mediaId !== item.id) return;
     openLock.current = true;
     setOpening(true);
     try {
@@ -45,7 +45,8 @@ function DuplicateMember({item, kept, disabled, handled, mediaId, onKeep, format
         </button>
         {[['open', item.kind === '视频' ? '播放影片' : '打开原图'], ['reveal', '在 文件管理器 定位']].map(([action, label]) =>
           <button key={action} type="button" aria-label={label + ' ' + item.name}
-            disabled={disabled || handled || !mediaId || opening} onClick={() => open(action)}>{label}</button>)}
+            disabled={disabled || handled || mediaId !== item.id || opening || !!pending} onClick={() => open(action)}>
+            {pending === action ? (action === 'open' ? '正在打开…' : '正在定位…') : label}</button>)}
         <button type="button" className="danger" aria-label={'删除 ' + item.name} data-trash-id={item.id}
           data-picture-path={item.path} disabled={disabled || handled || mediaId !== item.id} onClick={() => trash(item)}>
           删除…
@@ -73,7 +74,7 @@ function DuplicateGroup({group, keeper, limit, disabled, media, actions, error, 
     <details><summary>查看完整 SHA-256</summary><pre>{group.sha256}</pre></details>
     {group.items.slice(0, limit).map(item => <DuplicateMember key={item.id} item={item} kept={keeper === item.id}
       disabled={disabled} handled={media.handled.has(item.path)} mediaId={media.available ? media.ids[item.path] : null}
-      photo={media.photos.get(item.id)} comparePhoto={() => compare([item])} onKeep={() => onKeep(item.id)}
+      photo={media.photos.get(item.id)} pending={media.opening?.get(item.id)} comparePhoto={() => compare([item])} onKeep={() => onKeep(item.id)}
       formatSize={formatSize} openMedia={actions.openMedia} trash={actions.trash} />)}
     {!expanded && <button type="button" onClick={onExpand}>再显示 50 个成员（尚有 {group.items.length - limit} 项）</button>}
     <div className="duplicate-toolbar">

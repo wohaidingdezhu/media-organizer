@@ -28,7 +28,7 @@ async function until(fn, reason) {
   assert.fail(reason);
 }
 
-function fixture(html, route, initialJobs = []) {
+function fixture(html, route, initialJobs = [], sourceItems = items) {
   const errors = [];
   const console = new VirtualConsole();
   console.on('jsdomError', error => errors.push(error.message));
@@ -60,14 +60,14 @@ function fixture(html, route, initialJobs = []) {
         }
         switch (path) {
           case 'api/media':
-            return reply({available: true, ids_by_path: Object.fromEntries(items.map(item => [item.path, item.id]))});
+            return reply({available: true, ids_by_path: Object.fromEntries(sourceItems.map(item => [item.path, item.id]))});
           case 'api/organization':
             if(payload?.action==='folder-preview')return reply({folder:payload.folder,revision:'r',
               changed_count:payload.ids.length,reset_count:payload.ids.length,
-              items:items.filter(item=>payload.ids.includes(item.id)).map(item=>({path:item.path,before:item.suggested_path,after:payload.folder+'/'+item.name,changed:true}))});
-            return reply({items, counts: {total: 201, pending: 201, include: 0, hold: 0}, folder_count: 1, review: {blocked: 0}});
+              items:sourceItems.filter(item=>payload.ids.includes(item.id)).map(item=>({path:item.path,before:item.suggested_path,after:payload.folder+'/'+item.name,changed:true}))});
+            return reply({items:sourceItems, counts: {total: 201, pending: 201, include: 0, hold: 0}, folder_count: 1, review: {blocked: 0}});
           case 'api/photos':
-            return reply({items: items.map(item => ({...item, month: '2026/11', preview: 'previews/sample.png'}))});
+            return reply({items: sourceItems.filter(item => item.kind === '照片').map(item => ({...item, month: '2026/11', preview: 'previews/sample.png'}))});
           case 'api/users':
             if(delayUsers)return new Promise((resolve,reject)=>userRequests.push({payload,resolve:value=>resolve(reply(value)),reject}));
             return reply(userSnapshot);
@@ -111,7 +111,7 @@ function fixture(html, route, initialJobs = []) {
             return reply({groups, warnings: [], counts: {groups: 11, files: 221, redundant_logical_bytes: 2520}});
           case 'api/storage':
             return reply({logical_bytes: 2412, duplicate_logical_bytes: 2400, hardlink_references: 0, warnings: [],
-              roots: [], kinds: [], photo_months: [], folders: [], largest: items.slice(0, 100), largest_limit: 100});
+              roots: [], kinds: [], photo_months: [], folders: [], largest: sourceItems.slice(0, 100), largest_limit: 100});
           case 'api/basket':
             if (delayBasket) return new Promise((resolve,reject)=>basketRequests.push({payload,resolve:value=>resolve(reply(value)),reject}));
             if (payload?.action === 'add') for (const id of payload.ids) basket.add(id);
@@ -727,6 +727,135 @@ async function verifyBasketControls() {
   } finally {dom.window.close();}
 }
 
+async function verifyBrowseSelectionScope() {
+  const video = {...items[0], kind:'视频', name:'生成视频.mp4', path:'G:\\生成\\video.mp4'};
+  const ui = fixture(organize, 'organize.html', [], [video, ...items.slice(1)]);
+  const {dom, calls, errors} = ui, {document} = dom.window;
+  const node = id => get(document, id);
+  try {
+    await until(() => document.querySelector('#rows input')?.disabled === false, 'mixed list ready');
+    dom.window.eval('selected=new Set(data.items.slice(0,200).map(item=>item.id));render()');
+    let before = dom.window.eval('JSON.stringify([...selected])');
+    change(dom.window, node('sort'), 'size');
+    assert.equal(dom.window.eval('JSON.stringify([...selected])'), before);
+    node('next').click();node('previous').click();
+    assert.equal(dom.window.eval('JSON.stringify([...selected])'), before);
+    assert(node('selection').textContent.includes('本页 50 项（可跨页选择）'));
+    change(dom.window, node('view-mode'), 'wall');
+    assert.equal(dom.window.eval('selected.size'), 0, 'mixed to photo scope cannot retain hidden videos');
+    dom.window.eval('selected=new Set(data.items.filter(item=>item.kind==="照片").map(item=>item.id));render()');
+    before = dom.window.eval('JSON.stringify([...selected])');
+    change(dom.window, node('view-mode'), 'list');change(dom.window, node('view-mode'), 'wall');
+    assert.equal(dom.window.eval('JSON.stringify([...selected])'), before);
+    change(dom.window, node('search'), '样例-1');
+    assert.equal(dom.window.eval('selected.size'), 0, 'changing the actual filter still clears selection');
+    assert.equal(calls.filter(call => call.path === 'api/operations/start').length, 0);
+    assert.deepEqual(errors, []);
+  } finally {
+    dom.window.close();
+  }
+}
+
+async function verifySharedVideoOpen() {
+  const video = {...items[0], kind:'视频', name:'生成视频.mp4', path:'G:\\生成\\video.mp4'};
+  const ui = fixture(organize, 'organize.html', [], [video, ...items.slice(1)]);
+  const {dom, mediaRequests, calls, errors} = ui, {document} = dom.window;
+  const node = id => get(document, id);
+  const play = () => document.querySelector('[aria-label="播放影片 生成视频.mp4"]');
+  const reveal = () => document.querySelector('[aria-label="在 文件管理器 定位 生成视频.mp4"]');
+  try {
+    await until(() => play()?.disabled === false, 'video row ready');
+    dom.window.eval('selected=new Set(data.items.slice(0,200).map(item=>item.id));render()');
+    const before = dom.window.eval('JSON.stringify([...selected])');
+    play().click();play().click();
+    assert.equal(mediaRequests.length, 1);
+    node('next').click();await until(() => !play(), 'video leaves current page');
+    node('previous').click();await until(() => play(), 'video row remounts');
+    assert(play().disabled && reveal().disabled);
+    play().click();reveal().click();assert.equal(mediaRequests.length, 1);
+    mediaRequests[0].resolve();await until(() => !play().disabled, 'player request finishes');
+    reveal().click();assert.equal(mediaRequests.length, 2);
+    assert.equal(mediaRequests[1].payload.action, 'reveal');
+    assert(reveal().textContent === '正在定位…' && play().disabled);
+    mediaRequests[1].reject(Error('模拟视频磁盘断连'));
+    await until(() => !play().disabled && !node('error').hidden, 'video failure unlocks retry');
+    assert(node('error').textContent.includes('模拟视频磁盘断连'));
+    play().click();mediaRequests[2].resolve();await until(() => !play().disabled, 'video retry finishes');
+    assert.equal(dom.window.eval('JSON.stringify([...selected])'), before);
+    assert.equal(calls.filter(call => call.path === 'api/operations/start').length, 0);
+    assert.deepEqual(errors, []);
+  } finally {
+    dom.window.close();
+  }
+}
+
+async function verifySharedOriginalOpen() {
+  const ui = fixture(photos, 'photos.html');
+  const {dom, mediaRequests, calls, errors} = ui, {document} = dom.window;
+  const node = id => get(document, id);
+  const card = () => document.querySelector('#photo-wall .photo-card');
+  const galleryOpen = () => card()?.querySelector('[aria-label^="打开原图 "]');
+  const viewerOpen = () => [...node('picture-body').querySelectorAll('button')].find(button => !button.hasAttribute('data-trash-id'));
+  try {
+    await until(() => galleryOpen()?.disabled === false, 'photo actions ready');
+    dom.window.eval('selected=new Set(data.items.slice(0,200).map(item=>item.id));render()');
+    const before = dom.window.eval('JSON.stringify([...selected])');
+    galleryOpen().click();
+    assert.equal(mediaRequests.length, 1);
+    change(dom.window, node('view-mode'), 'list');
+    await until(() => document.querySelector('#rows [aria-label^="打开照片 "]'), 'list replaces photo cards');
+    let same = document.querySelector('#rows [aria-label^="打开照片 "]');
+    assert(same.disabled && same.textContent === '正在打开…');
+    same.click();
+    node('next').click();
+    await until(() => node('page-label').textContent.includes('第 2/') &&
+      !document.querySelector(`[aria-label="打开照片 ${items[0].name}"]`), 'leave pending file page');
+    node('previous').click();
+    await until(() => node('page-label').textContent.includes('第 1/') &&
+      document.querySelector(`[aria-label="打开照片 ${items[0].name}"]`), 'return to pending file page');
+    same = document.querySelector('#rows [aria-label^="打开照片 "]');
+    assert(same.disabled, 'remount keeps the shared request lock');
+
+    node('advanced-options').open = true;
+    node('duplicate-open').click();
+    await until(() => node('duplicate-retry'), 'generated first load fails');
+    node('duplicate-retry').click();
+    await until(() => document.querySelector('.duplicate-member'), 'duplicate member loaded');
+    const member = document.querySelector('.duplicate-member');
+    assert(member.querySelector('[aria-label^="打开原图 "]').disabled);
+    member.querySelector('[aria-label^="打开原图 "]').click();
+    member.querySelector('.photo-preview-button').click();
+    assert(node('picture-viewer').open && viewerOpen().disabled);
+    assert.equal(mediaRequests.length, 1);
+    mediaRequests[0].reject(Error('已离开入口的错误'));
+    await until(() => !viewerOpen().disabled, 'failed request releases all surfaces');
+    assert(node('error').hidden && node('picture-error').hidden);
+
+    viewerOpen().click();
+    assert.equal(mediaRequests.length, 2);
+    node('picture-close').click();
+    change(dom.window, node('view-mode'), 'wall');
+    await until(() => galleryOpen(), 'return to photo wall');
+    assert(galleryOpen().disabled, 'viewer request also locks the gallery');
+    mediaRequests[1].reject(Error('关闭大图前的错误'));
+    await until(() => !galleryOpen().disabled, 'closed viewer request releases gallery');
+    assert(node('error').hidden);
+    galleryOpen().click();
+    mediaRequests[2].reject(Error('当前文件无法打开'));
+    await until(() => !galleryOpen().disabled && !node('error').hidden, 'current failure stays visible and retryable');
+    assert(node('error').textContent.includes('当前文件无法打开'));
+    galleryOpen().click();
+    mediaRequests[3].resolve();
+    await until(() => !galleryOpen().disabled, 'explicit retry completes');
+    assert.deepEqual(mediaRequests[3].payload, {id:items[0].id, action:'open'});
+    assert.equal(dom.window.eval('JSON.stringify([...selected])'), before);
+    assert.equal(calls.filter(call => call.path === 'api/operations/start').length, 0);
+    assert.deepEqual(errors, []);
+  } finally {
+    dom.window.close();
+  }
+}
+
 async function verifyPhotoViewerActions() {
   const ui = fixture(photos, 'photos.html');
   const {dom, mediaRequests, calls, errors} = ui, {document} = dom.window;
@@ -917,7 +1046,7 @@ async function verifyOperationRecovery() {
   }
 }
 
-(async () => { await verifyDuplicates(); await verifyWorkspace(); await verifyOperationProgress(); await verifyOperationRecovery(); await verifyBatchFolderReviewContext(); await verifyPhotoViewerFallback(); await verifyPhotoViewerActions(); await verifyBasketControls(); await verifyWallUserControls(); await verifyLargeConfirmation(); await verifyExternalBatchConfirmation(); await verifyCancellablePreviewWait(); await verifyPendingSubmission(); await verifyResultNavigation(); await verifyOrganizedCopyCards(); })().catch(error => {
+(async () => { await verifyDuplicates(); await verifyWorkspace(); await verifyOperationProgress(); await verifyOperationRecovery(); await verifyBatchFolderReviewContext(); await verifyPhotoViewerFallback(); await verifyPhotoViewerActions(); await verifySharedOriginalOpen(); await verifySharedVideoOpen(); await verifyBrowseSelectionScope(); await verifyBasketControls(); await verifyWallUserControls(); await verifyLargeConfirmation(); await verifyExternalBatchConfirmation(); await verifyCancellablePreviewWait(); await verifyPendingSubmission(); await verifyResultNavigation(); await verifyOrganizedCopyCards(); })().catch(error => {
   console.error(error);
   process.exitCode = 1;
 });
