@@ -33,7 +33,7 @@ function fixture(html, route, initialJobs = [], sourceItems = items) {
   const console = new VirtualConsole();
   console.on('jsdomError', error => errors.push(error.message));
   const calls = [];
-  const basket = new Set(), resultRequests = [], copyRequests = [], remainingRequests = [], mediaRequests = [], basketRequests = [], userRequests = [];
+  const basket = new Set(), resultRequests = [], copyRequests = [], remainingRequests = [], mediaRequests = [], previewRequests = [], basketRequests = [], userRequests = [];
   let delayResults = false, delayBasket = false, delayUsers = false, userSnapshot = {items:[],users:[]};
   let dupeLoads = 0;
   let completePreview, rejectPreview, completeStop, completeHistory, failStart;
@@ -65,7 +65,7 @@ function fixture(html, route, initialJobs = [], sourceItems = items) {
             if(payload?.action==='folder-preview')return reply({folder:payload.folder,revision:'r',
               changed_count:payload.ids.length,reset_count:payload.ids.length,
               items:sourceItems.filter(item=>payload.ids.includes(item.id)).map(item=>({path:item.path,before:item.suggested_path,after:payload.folder+'/'+item.name,changed:true}))});
-            return reply({items:sourceItems, counts: {total: 201, pending: 201, include: 0, hold: 0}, folder_count: 1, review: {blocked: 0}});
+            return reply({items:sourceItems, counts: {total: sourceItems.length, pending: sourceItems.length, include: 0, hold: 0}, folder_count: 1, review: {blocked: 0}});
           case 'api/photos':
             return reply({items: sourceItems.filter(item => item.kind === '照片').map(item => ({...item, month: '2026/11', preview: 'previews/sample.png'}))});
           case 'api/users':
@@ -121,7 +121,8 @@ function fixture(html, route, initialJobs = [], sourceItems = items) {
             return new Promise((resolve, reject) => {
               rejectPreview = reject;
               completePreview = value => resolve(reply(value || {mode: 'trash', token: 'test-only', bytes: payload.ids.length * 12,
-                items: items.filter(item => payload.ids.includes(item.id)), skipped: []}));
+                items: sourceItems.filter(item => payload.ids.includes(item.id)), skipped: []}));
+              previewRequests.push({resolve:completePreview, reject});
             });
           default:
             throw Error('Unexpected API ' + path);
@@ -129,7 +130,7 @@ function fixture(html, route, initialJobs = [], sourceItems = items) {
       };
     },
   });
-  return {dom, errors, calls, userRequests, setUsers:value=>{userSnapshot=value;}, deferUsers:()=>{delayUsers=true;}, basketRequests, deferBasket:()=>{delayBasket=true;}, resultRequests, copyRequests, remainingRequests, mediaRequests, failPreview:message=>rejectPreview(Error(message)), deferResults:() => {delayResults = true;}, finish: preview => completePreview(preview),
+  return {dom, errors, calls, userRequests, setUsers:value=>{userSnapshot=value;}, deferUsers:()=>{delayUsers=true;}, basketRequests, deferBasket:()=>{delayBasket=true;}, resultRequests, copyRequests, remainingRequests, mediaRequests, previewRequests, failPreview:message=>rejectPreview(Error(message)), deferResults:() => {delayResults = true;}, finish: preview => completePreview(preview),
     failStart:() => failStart(), stop:succeeds => completeStop(succeeds), updateJobs:jobs => {operationJobs = jobs;},
     finishHistory:() => {assert(completeHistory); completeHistory(); completeHistory = null;},
     waitingHistory:() => Boolean(completeHistory)};
@@ -179,6 +180,57 @@ async function verifyDuplicates() {
     assert(node('execution-items').textContent.includes(items[0].path), 'retained file stays visible on the next confirmation page');
     node('execution-cancel').click();
     assert(!node('execution').open);
+    assert.equal(calls.filter(call => call.path === 'api/operations/start').length, 0);
+    assert.deepEqual(errors, []);
+  } finally {
+    dom.window.close();
+  }
+}
+
+async function verifyCancelledDuplicateReview() {
+  const source = [...items, ...groups.slice(1).flatMap(group => group.items)];
+  const ui = fixture(organize, 'organize.html#duplicates', [], source);
+  const {dom, calls, errors, previewRequests} = ui, {document} = dom.window;
+  const node = id => get(document, id);
+  const articles = () => [...document.querySelectorAll('.duplicate-group')];
+  const preview = group => [...group.querySelectorAll('button')].find(button => button.textContent === '预览清理其余副本');
+  try {
+    await until(() => node('duplicate-retry'), 'retry generated duplicate load');
+    node('duplicate-retry').click();
+    await until(() => articles().length === 10, 'photo and video duplicate groups ready');
+    const photoGroup = articles()[0], videoGroup = articles()[1];
+    for (const count of [100, 150, 200, 201]) {
+      [...photoGroup.querySelectorAll('button')].find(button => button.textContent.startsWith('再显示')).click();
+      await until(() => photoGroup.querySelectorAll('.duplicate-member').length === count, 'expand photo group');
+    }
+    photoGroup.querySelector('[aria-label="选作本组保留项 样例-1.jpg"]').click();
+    await until(() => !preview(photoGroup).disabled, 'photo keeper chosen');
+    preview(photoGroup).click();
+    assert.equal(previewRequests.length, 1);
+    assert.equal(calls.filter(call => call.path === 'api/operations/preview')[0].payload.ids.length, 200);
+    node('execution-cancel').click();
+    const keeper = videoGroup.querySelector('[aria-label="选作本组保留项 Video 0 0"]');
+    await until(() => !keeper.disabled, 'cancel releases review before old response');
+    assert.equal(dom.window.eval('selected.size'), 200);
+    keeper.click();await until(() => !preview(videoGroup).disabled, 'video keeper remains available');
+    preview(videoGroup).click();assert.equal(previewRequests.length, 2);
+    assert.deepEqual(calls.filter(call => call.path === 'api/operations/preview')[1].payload.ids, [groups[1].items[1].id]);
+
+    previewRequests[0].reject(Error('旧照片组磁盘断连'));
+    await pause(20);
+    assert(node('execution').open && node('execution-error').textContent.includes('正在核对'));
+    assert(node('error').hidden && !photoGroup.querySelector('.error'));
+    previewRequests[1].reject(Error('当前视频组磁盘断连'));
+    await until(() => videoGroup.querySelector('.error') && !preview(videoGroup).disabled, 'only current group receives failure');
+    assert(videoGroup.querySelector('.error').textContent.includes('当前视频组磁盘断连'));
+    assert(!photoGroup.querySelector('.error'));
+    assert.equal(keeper.getAttribute('aria-pressed'), 'true');
+
+    preview(videoGroup).click();previewRequests[2].resolve();
+    await until(() => node('execution').open && !dom.window.eval('saving'), 'video retry reaches confirmation');
+    assert(node('execution-items').textContent.includes(groups[1].items[1].path));
+    assert(!node('execution-confirm').checked && node('execution-start').disabled);
+    node('execution-cancel').click();
     assert.equal(calls.filter(call => call.path === 'api/operations/start').length, 0);
     assert.deepEqual(errors, []);
   } finally {
@@ -1046,7 +1098,7 @@ async function verifyOperationRecovery() {
   }
 }
 
-(async () => { await verifyDuplicates(); await verifyWorkspace(); await verifyOperationProgress(); await verifyOperationRecovery(); await verifyBatchFolderReviewContext(); await verifyPhotoViewerFallback(); await verifyPhotoViewerActions(); await verifySharedOriginalOpen(); await verifySharedVideoOpen(); await verifyBrowseSelectionScope(); await verifyBasketControls(); await verifyWallUserControls(); await verifyLargeConfirmation(); await verifyExternalBatchConfirmation(); await verifyCancellablePreviewWait(); await verifyPendingSubmission(); await verifyResultNavigation(); await verifyOrganizedCopyCards(); })().catch(error => {
+(async () => { await verifyDuplicates(); await verifyCancelledDuplicateReview(); await verifyWorkspace(); await verifyOperationProgress(); await verifyOperationRecovery(); await verifyBatchFolderReviewContext(); await verifyPhotoViewerFallback(); await verifyPhotoViewerActions(); await verifySharedOriginalOpen(); await verifySharedVideoOpen(); await verifyBrowseSelectionScope(); await verifyBasketControls(); await verifyWallUserControls(); await verifyLargeConfirmation(); await verifyExternalBatchConfirmation(); await verifyCancellablePreviewWait(); await verifyPendingSubmission(); await verifyResultNavigation(); await verifyOrganizedCopyCards(); })().catch(error => {
   console.error(error);
   process.exitCode = 1;
 });

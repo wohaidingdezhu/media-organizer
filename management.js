@@ -183,10 +183,10 @@ $('choose-destination').onclick=async()=>{
 let executionPage=0, executionKeeper='', executionRowsView, executionControlsView;
 let executionConfirmed=false,executionSubmitting=false;
 // Cancelling abandons only this check; its response must not affect a later dialog.
-let executionChecking=false,executionCheckRevision=0,executionCheckTimer=null,executionCheckMode='',executionWaiting='';
+let executionChecking=false,executionCheckRevision=0,executionCheckTimer=null,executionCheckCancel=null,executionCheckMode='',executionWaiting='';
 function clearExecutionWait(){
   if(executionCheckTimer!==null&&typeof clearInterval==='function')clearInterval(executionCheckTimer);
-  executionCheckTimer=null;executionWaiting='';
+  executionCheckTimer=null;executionCheckCancel=null;executionWaiting='';
 }
 function syncExecutionControls(){
   if(!executionControlsView)executionControlsView=mountExecutionControls($('execution-controls'),{
@@ -231,8 +231,11 @@ async function previewOperation(mode,bundle=false,photoBundle=false,quick=false,
     render();renderExecutionPreview();waiting();
     if(typeof setInterval==='function')executionCheckTimer=setInterval(waiting,1000);
     if(!$('execution').open)$('execution').showModal();
-    const result=await api(quick?'api/operations/quick-preview':'api/operations/preview',quick?{destination:$('quick-destination').value.trim(),all_batches:$('quick-all-batches').checked}:{mode,bundle,photo_bundle:photoBundle,ids:explicitIds||[...selected],destination:$('destination').value.trim()});
-    if(revision!==executionCheckRevision||!executionChecking)return;
+    if(revision!==executionCheckRevision||!executionChecking)return {cancelled:true};
+    const abandoned=Symbol('cancelled-preview');
+    const cancelled=new Promise(resolve=>{executionCheckCancel=()=>resolve(abandoned);});
+    const result=await Promise.race([api(quick?'api/operations/quick-preview':'api/operations/preview',quick?{destination:$('quick-destination').value.trim(),all_batches:$('quick-all-batches').checked}:{mode,bundle,photo_bundle:photoBundle,ids:explicitIds||[...selected],destination:$('destination').value.trim()}),cancelled]);
+    if(result===abandoned||revision!==executionCheckRevision||!executionChecking)return {cancelled:true};
     executionChecking=false;clearExecutionWait();executionPreview=result;
     $('execution-help').textContent=mode==='trash'?'只将清单中的文件移到系统废纸篓 / 回收站，可恢复。其他文件保持原位置；若中途失败，停止后续项，请查看操作记录。':'只复制清单中的文件并保留原件；若中途失败，保留已成功项并停止后续项，请查看操作记录。';
     $('execution-title').textContent=quick?'确认省心整理（复制并保留原件）':photoBundle?'确认照片和配套文件整组复制':bundle?'确认影片和附件整组复制':mode==='copy'?'确认复制到分类目录':'确认移到废纸篓 / 回收站';
@@ -241,7 +244,7 @@ async function previewOperation(mode,bundle=false,photoBundle=false,quick=false,
     if(quick&&typeof updateQuickIssues==='function')updateQuickIssues(executionPreview);
     $('notice').textContent='检查完成，请核对整份清单；可翻页查看全部确认项。';
   }catch(err){
-    if(revision!==executionCheckRevision)return;
+    if(revision!==executionCheckRevision)return {cancelled:true};
     executionPreview=null;$('execution').close();error(err.message);$('notice').textContent='检查未完成，勾选已保留；处理原因后可重新预览。';
     return {error:err.message};
   }finally{
@@ -255,8 +258,9 @@ $('quick-preview').onclick=()=>previewOperation('copy',false,false,true);
 $('quick-choose').onclick=async()=>{if(operating||saving)return;saving=true;render();try{const result=await api('api/operations/destination',{});if(result.destination)$('quick-destination').value=result.destination;}catch(err){error(err.message);}finally{saving=false;render();}};
 function notifyReview(type,detail){if(typeof CustomEvent==='function'&&typeof window!=='undefined'&&typeof window.dispatchEvent==='function')window.dispatchEvent(new CustomEvent(type,{detail}));}
 function cancelPreview(){
-  const checking=executionChecking,mode=executionPreview?.mode||(checking?executionCheckMode:'');
+  const checking=executionChecking,mode=executionPreview?.mode||(checking?executionCheckMode:''),cancelCheck=executionCheckCancel;
   executionCheckRevision++;executionChecking=false;clearExecutionWait();
+  cancelCheck?.();
   executionPreview=null;executionConfirmed=false;executionPage=0;
   if(checking){saving=false;render();}
   $('notice').textContent='已取消预览，未执行文件操作。';syncExecutionControls();
