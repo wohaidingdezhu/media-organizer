@@ -69,3 +69,5 @@ GitHub Actions 会在两端自动安装同一依赖并编译 Mac 降级后端。
 ## 桌面打包
 
 `requirements-desktop.txt` 的原生窗口组件独立于扫描依赖，两端发布包均使用 Python 3.12。不要为 Python 3.14 安装尚不兼容的 pythonnet；该版本源码版继续使用相同的浏览器界面。CI 同时安装验证各版本的适用依赖，在 Mac arm64、Mac x86_64 和 Windows x64 构建，并运行内置媒体与原生窗口检查。安装包只能在对应目标系统生成。应用内不自动安装依赖。
+
+Mac 磁盘镜像制作仅对 `hdiutil: create failed - Resource busy` 原始诊断最多尝试三次，等待 2 秒、4 秒；每次都保留原始输出，最后失败仍使构建失败。其他错误立即失败，不重试测试、应用构建或原生窗口检查。该分支通过两端的系统调用替身测试，并由 Mac Intel/Apple 芯片实际 CI 制作镜像；Windows 继续执行独立的 Inno Setup 构建与原生窗口检查。
