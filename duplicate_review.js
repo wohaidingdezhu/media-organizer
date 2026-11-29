@@ -2,7 +2,7 @@
 const duplicatePanel = {current: null};
 let renderDuplicateReview;
 function renderDuplicateGroups() {
-  renderDuplicateReview?.({busy: saving || operating, available: mediaAvailable, ids: mediaIds, handled: handledTrash, photos});
+  renderDuplicateReview?.({busy: saving || operating, available: mediaAvailable, ids: mediaIds, handled: handledTrash, photos, opening:new Map(mediaOpenPending)});
 }
 function openDuplicatePanel() {
   duplicatePanel.current?.();

@@ -101,8 +101,38 @@ function error(message){$('error').textContent=message||'';$('error').hidden=!me
 function editorError(message){$('editor-error').textContent=message||'';$('editor-error').hidden=!message;}
 function fileSize(value){if(value<1024)return value+' B';if(value>=1073741824)return(value/1073741824).toFixed(2)+' GB';if(value>=1048576)return(value/1048576).toFixed(1)+' MB';return(value/1024).toFixed(1)+' KB';}
 async function request(body){const response=await fetch('api/organization',body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});const result=await response.json();if(!response.ok)throw new Error(result.error||'整理计划未保存');return result;}
-async function openMedia(item,action,button,onError=error){if(button)button.disabled=true;error();$('notice').textContent='正在请求系统打开功能…';try{const response=await fetch('api/media/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:item.id,action})});const result=await response.json();if(!response.ok)throw new Error(result.error||'无法打开原文件');$('notice').textContent=result.message;}catch(err){$('notice').textContent='';onError(err.message);}finally{if(button)button.disabled=saving||operating||handledTrash.has(item.path);}}
-function updateSelection(){const count=selected.size,chosen=data.items.filter(item=>selected.has(item.id));$('selection').textContent=count?`已勾选 ${count} 项 · ${fileSize(chosen.reduce((total,item)=>total+item.bytes,0))}`:'可直接查看或删除文件，也可勾选后批量处理。';
+const mediaOpenPending=new Map();
+let mediaOpenFeedbackRevision=0;
+function mediaOpenContext(){
+  return JSON.stringify([page,filters.map(id=>$(id)?.value),$('view-mode')?.value,
+    $('duplicate-search')?.value,$('duplicate-kind')?.value,$('duplicate-page')?.textContent,
+    typeof pictureSession==='undefined'?0:pictureSession]);
+}
+function syncMediaOpenControls(){
+  if(typeof renderWorkspaceMedia==='function')renderWorkspaceMedia();
+  if(typeof renderDuplicateGroups==='function')renderDuplicateGroups();
+  if($('picture-viewer')?.open&&typeof syncPictureViewer==='function')syncPictureViewer();
+}
+async function openMedia(item,action,button,onError=error){
+  if(saving||operating||!mediaAvailable||handledTrash.has(item.path)||mediaIds[item.path]!==item.id||mediaOpenPending.has(item.id))return;
+  const revision=++mediaOpenFeedbackRevision,context=mediaOpenContext(),waiting='正在请求系统打开功能…';
+  const current=()=>revision===mediaOpenFeedbackRevision&&context===mediaOpenContext();
+  mediaOpenPending.set(item.id,action);
+  try{
+    if(button)button.disabled=true;
+    error();$('notice').textContent=waiting;syncMediaOpenControls();
+    const response=await fetch('api/media/action',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:item.id,action})});
+    const result=await response.json();if(!response.ok)throw new Error(result.error||'无法打开原文件');
+    if(current())$('notice').textContent=result.message;
+  }catch(err){if(current()){$('notice').textContent='';onError(err.message);}}
+  finally{
+    mediaOpenPending.delete(item.id);
+    if(revision===mediaOpenFeedbackRevision&&$('notice').textContent===waiting)$('notice').textContent='';
+    if(button)button.disabled=saving||operating||!mediaAvailable||mediaIds[item.path]!==item.id||handledTrash.has(item.path);
+    syncMediaOpenControls();
+  }
+}
+function updateSelection(){const count=selected.size,chosen=data.items.filter(item=>selected.has(item.id));$('selection').textContent=count?`已勾选 ${count} 项 · ${fileSize(chosen.reduce((total,item)=>total+item.bytes,0))} · 本页 ${pageItems.filter(item=>selected.has(item.id)).length} 项（可跨页选择）`:'可直接查看或删除文件，也可勾选后批量处理。';
   $('trash-files').hidden=$('clear').hidden=$('compare').hidden=!count;
   $('trash-files').textContent=count?`删除所选 ${count} 项…`:'删除所选…';
   wallUsers.update();
@@ -133,10 +163,10 @@ async function save(state){if(saving||operating||!selected.size)return;const ids
 function openEditor(item){if(saving||operating)return;editingId=item.id;editorError();$('editor-source').textContent='原文件：'+item.path;$('editor-target').value=item.suggested_path;$('editor-original').textContent='扫描原建议：'+(item.original_suggested_path||'无');$('target-editor').showModal();$('editor-target').focus();}
 async function changeTarget(id,target){if(saving||operating)return;saving=true;error();editorError();render();try{data=await request({action:'target',id,target});selected.clear();buildFolders();$('notice').textContent=target===null?'已恢复扫描建议；位置有变化的文件需重新核对。':'分类位置已保存；位置有变化的文件需重新核对。';if($('target-editor').open)$('target-editor').close();editingId=null;}catch(err){if($('target-editor').open)editorError(err.message);else error(err.message);}finally{saving=false;render();}}
 async function load(){if(saving)return;saving=true;error();$('retry').hidden=true;render();try{data=await request();selected.clear();buildFolders();if(incomingUserPlan.length&&incomingUserPlan.length<=200&&incomingUserPlan.every(id=>/^[0-9a-f]{64}$/.test(id))){selected=new Set(incomingUserPlan.filter(id=>data.items.some(item=>item.id===id)));$('state').value='';$('risk').value='selected';$('notice').textContent='已展示本批用户名分类计划，请核对并纳入，再预览确认复制。';}incomingUserPlan=[];$('workspace').hidden=false;render();}catch(err){error('无法读取整理计划：'+err.message);$('retry').hidden=false;}finally{saving=false;$('loading').hidden=true;render();}}
-for(const id of filters)$(id).addEventListener(id==='search'?'input':'change',()=>{page=0;if(id==='kind'&&$('kind').value==='视频'){$('view-mode').value='list';$('photo-month').value='';}if(id==='risk'&&['copied','trashed','selected','basket'].includes($('risk').value))$('state').value='';if(!(id==='risk'&&$('risk').value==='selected')&&!(id==='sort'&&['selected','basket'].includes($('risk').value)))selected.clear();render();});
+for(const id of filters)$(id).addEventListener(id==='search'?'input':'change',()=>{page=0;if(id==='kind'&&$('kind').value==='视频'){$('view-mode').value='list';$('photo-month').value='';}if(id==='risk'&&['copied','trashed','selected','basket'].includes($('risk').value))$('state').value='';if(id!=='sort'&&!(id==='risk'&&$('risk').value==='selected'))selected.clear();render();});
 $('select-page').onchange=()=>{for(const item of pageItems.filter(item=>!handledTrash.has(item.path))){if($('select-page').checked)selected.add(item.id);else selected.delete(item.id);}render();};$('clear').onclick=()=>{selected.clear();render();};
 $('include').onclick=()=>save('include');$('hold').onclick=()=>save('hold');$('pending-action').onclick=()=>save('pending');
-function turnPage(step){page+=step;if(!['selected','basket'].includes($('risk').value))selected.clear();render();$('selection').scrollIntoView({block:'start'});}
+function turnPage(step){if(saving)return;page+=step;render();$('selection').scrollIntoView({block:'start'});}
 $('previous').onclick=()=>turnPage(-1);$('next').onclick=()=>turnPage(1);
 $('target-form').onsubmit=event=>{event.preventDefault();changeTarget(editingId,$('editor-target').value);};$('editor-cancel').onclick=()=>{$('target-editor').close();editingId=null;};$('target-editor').addEventListener('cancel',event=>{if(saving)event.preventDefault();});
 $('refresh').onclick=async()=>{await load();await wallUsers.load();if(!$('error').hidden)return;$('notice').textContent='已读取最新核对进度，勾选项已清空。';};$('retry').onclick=load;

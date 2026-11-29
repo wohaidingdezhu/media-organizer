@@ -82,6 +82,7 @@ function renderWorkspaceMedia() {
     basket: basketIds,
     basketWritable: basketReady && !saving && !operating && !basketLoading,
     busy: saving || operating,
+    opening: new Map(mediaOpenPending),
     saving,
   }, $('view-mode').value === 'wall');
 }
@@ -103,7 +104,7 @@ function syncPictureViewer(){
       });
     },
     original:async(item,button)=>{
-      if(saving||operating||pictureOriginalPending.has(item.id)||mediaIds[item.path]!==item.id||handledTrash.has(item.path))return;
+      if(saving||operating||!mediaAvailable||pictureOriginalPending.has(item.id)||(typeof mediaOpenPending!=='undefined'&&mediaOpenPending.has(item.id))||mediaIds[item.path]!==item.id||handledTrash.has(item.path))return;
       const session=pictureSession;pictureOriginalPending.add(item.id);setPictureError('');
       try{await openMedia(item,'open',button,message=>{
         if(session===pictureSession&&$('picture-viewer').open)setPictureError(message);
@@ -118,8 +119,10 @@ function syncPictureViewer(){
       const preview=photoPreviewSource(pictureCopies?mediaIds[item.path]:item.id),key=item.id+'\0'+preview;
       return {item,key,preview,failed:pictureFailures.has(key),size:fileSize(item.bytes),
         month:photos.get(item.id)?.month||'日期未提供',handled:handledTrash.has(item.path),
-        hasOriginal:mediaIds[item.path]===item.id,canTrash:!pictureCopies&&mediaAvailable&&mediaIds[item.path]===item.id&&!handledTrash.has(item.path),
-        pending:pictureCopies?(typeof organizedCopyPending==='function'&&organizedPendingActions.get(item.id)):(pictureOriginalPending.has(item.id)?'open':'')};
+        hasOriginal:mediaIds[item.path]===item.id,originalAvailable:!pictureCopies&&mediaAvailable&&mediaIds[item.path]===item.id,
+        canTrash:!pictureCopies&&mediaAvailable&&mediaIds[item.path]===item.id&&!handledTrash.has(item.path),
+        pending:pictureCopies?(typeof organizedCopyPending==='function'&&organizedPendingActions.get(item.id)):
+          (typeof mediaOpenPending!=='undefined'&&mediaOpenPending.get(item.id))||(pictureOriginalPending.has(item.id)?'open':'')};
     }),
   });
 }
@@ -160,7 +163,7 @@ $('batch-folder-cancel').onclick=()=>{$('batch-folder-dialog').close();clearFold
 $('batch-folder-dialog').addEventListener('cancel',event=>{if(saving)event.preventDefault();});
 $('select-all-current').onclick=()=>{const items=pageItems.filter(item=>!handledTrash.has(item.path)),all=items.every(item=>selected.has(item.id));for(const item of items){if(all)selected.delete(item.id);else selected.add(item.id);}render();};
 $('compare').onclick=()=>viewPictures(data.items.filter(item=>selected.has(item.id)));
-$('view-mode').onchange=()=>{if($('view-mode').value==='wall')$('kind').value='照片';page=0;selected.clear();render();};
+$('view-mode').onchange=()=>{if(saving)return;const changeKind=$('view-mode').value==='wall'&&$('kind').value!=='照片';if($('view-mode').value==='wall')$('kind').value='照片';page=0;if(changeKind)selected.clear();render();};
 function optionsFor(id,values,label){$(id).replaceChildren();const all=make('option','',label);all.value='';$(id).append(all);for(const value of [...new Set(values)].filter(Boolean).sort().slice(0,1000)){const option=make('option','',value);option.value=value;$(id).append(option);}}
 async function api(route,body){const response=await fetch(route,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});const result=await response.json();if(!response.ok)throw new Error(result.error||'请求失败');return result;}
 async function checkDisks(){try{const result=await api('api/roots');$('disk-status').replaceChildren();for(const root of result.roots)$('disk-status').append(make('p','',`${root.status==='available'?'来源可访问':'来源不可访问（磁盘未连接、文件夹移走或权限问题）'}：${root.path}`));}catch(err){$('disk-status').textContent=err.message;}}

@@ -4,10 +4,11 @@ import {createRoot} from 'react-dom/client';
 function MediaActions({item, state, actions, wall}) {
   const [opening, setOpening] = useState(false);
   const openLock = useRef(false);
+  const pending = state.opening?.get(item.id);
   const handled = state.handled.has(item.path);
   const available = state.available && state.ids[item.path] === item.id;
   async function open(action) {
-    if (openLock.current || state.busy || handled || !available) return;
+    if (openLock.current || pending || state.busy || handled || !available) return;
     openLock.current = true;
     setOpening(true);
     try {
@@ -21,7 +22,8 @@ function MediaActions({item, state, actions, wall}) {
   const verbs = [['open', wall ? '打开原图' : item.kind === '视频' ? '播放影片' : '打开照片'], ['reveal', '在 文件管理器 定位']];
   const systemActions = (available || wall && state.ids[item.path]) && verbs.map(([action, label]) =>
     <button type="button" key={action} aria-label={label + ' ' + item.name}
-      disabled={!available || state.busy || handled || opening} onClick={() => open(action)}>{label}</button>);
+      disabled={!available || state.busy || handled || opening || !!pending} onClick={() => open(action)}>
+      {pending === action ? (action === 'open' ? '正在打开…' : '正在定位…') : label}</button>);
 
   return <>
     {!wall && systemActions && <div className="target-actions">{systemActions}</div>}

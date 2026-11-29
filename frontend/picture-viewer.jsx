@@ -31,9 +31,9 @@ export function PictureViewer({state, actions}) {
             data-picture-path={file.item.path} data-trash-id={file.item.id} disabled={state.busy || !file.canTrash}
             onClick={() => actions.trash(file.item)}>删除…</button>
           {file.hasOriginal && <button type="button" data-picture-path={file.item.path}
-            disabled={state.busy || file.handled || !!file.pending}
+            disabled={state.busy || file.handled || file.originalAvailable === false || !!file.pending}
             onClick={event => actions.original(file.item, event.currentTarget)}>
-            {file.pending ? '正在打开…' : '打开原图'}
+            {file.pending === 'reveal' ? '正在定位…' : file.pending ? '正在打开…' : '打开原图'}
           </button>}</div>
           {file.handled && <p className="warning">已有清理成功记录，这是扫描时的预览；请重新扫描更新。</p>}
         </>}
