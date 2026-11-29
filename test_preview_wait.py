@@ -16,9 +16,49 @@ const reply=(token='new')=>({mode:'trash',token,bytes:200*1073741824,
  items:picks.map((id,index)=>({id,path:(index%2?'C:\\generated\\video.mp4':'/generated/photo.jpg')+index}))});
 '''
 
+DUPLICATE_SETUP = r'''
+let duplicateActions;Object.assign(scope,{mediaOpenPending:new Map(),photos:new Map(),
+ mountDuplicateReview:(host,actions)=>{duplicateActions=actions;return()=>{};}});
+vm.runInContext(fs.readFileSync(root+'/duplicate_review.js','utf8'),scope);
+'''
+
 
 class PreviewWaitTests(unittest.TestCase):
     node = test_direct_cleanup.DirectCleanupTests.node
+
+    def test_cancel_settles_the_caller_before_the_readonly_request_returns(self):
+        self.node(SETUP + r'''
+(async()=>{
+let settled=false;
+const first=scope.previewOperation('trash').then(result=>{assert(result?.cancelled);settled=true;});
+$('execution-cancel').onclick();await new Promise(setImmediate);
+assert(settled,'caller still waits for the abandoned server request');
+assert(!scope.saving&&!$('execution').open);assert.deepEqual([...scope.selected],picks);
+pending[0].reject(Error('取消后的后台响应'));await new Promise(setImmediate);await first;
+assert($('error').hidden);assert.equal(intervals.size,0);assert.equal(pending.length,1);
+})().catch(error=>{console.error(error);process.exitCode=1;});
+''')
+
+    def test_cancelled_duplicate_check_cannot_reuse_another_request_error(self):
+        self.node(SETUP + DUPLICATE_SETUP + r'''
+(async()=>{
+const first=duplicateActions.preview(a,[b]);$('execution-cancel').onclick();
+scope.error('另一次请求的错误');pending[0].resolve(reply('abandoned'));
+await first;
+assert($('error').textContent.includes('另一次请求的错误'));
+assert.deepEqual([...scope.selected],[b.id]);assert.equal(pending.length,1);
+})().catch(error=>{console.error(error);process.exitCode=1;});
+''')
+
+    def test_current_duplicate_failure_still_reaches_its_group(self):
+        self.node(SETUP + DUPLICATE_SETUP + r'''
+(async()=>{
+const first=duplicateActions.preview(a,[b]);pending[0].reject(Error('本组文件已变化'));
+await assert.rejects(first,/本组文件已变化/);
+assert(!scope.saving&&!$('execution').open);assert.deepEqual([...scope.selected],[b.id]);
+assert.equal(intervals.size,0);assert.equal(pending.length,1);
+})().catch(error=>{console.error(error);process.exitCode=1;});
+''')
 
     def test_200_file_check_opens_immediately_tracks_wait_and_cancels_late_success(self):
         self.node(SETUP + r'''

@@ -18,8 +18,8 @@ renderDuplicateReview = mountDuplicateReview($('duplicate-section'), {
     if (saving || operating) return;
     const ids = copies.map(item => item.id);
     selected = new Set(ids);
-    await previewOperation('trash', false, false, false, ids, kept.path);
-    if (!$('execution').open && !$('error').hidden) throw Error($('error').textContent);
+    const result = await previewOperation('trash', false, false, false, ids, kept.path);
+    if (result?.error) throw Error(result.error);
   },
 });
 renderDuplicateGroups();
