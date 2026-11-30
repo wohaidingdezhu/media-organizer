@@ -34,6 +34,7 @@ function fixture(html, route, initialJobs = [], sourceItems = items) {
   console.on('jsdomError', error => errors.push(error.message));
   const calls = [];
   const basket = new Set(), resultRequests = [], copyRequests = [], remainingRequests = [], mediaRequests = [], previewRequests = [], basketRequests = [], userRequests = [];
+  const folderRequests = []; let delayFolders = false;
   let delayResults = false, delayBasket = false, delayUsers = false, userSnapshot = {items:[],users:[]};
   let dupeLoads = 0;
   let completePreview, rejectPreview, completeStop, completeHistory, failStart;
@@ -62,6 +63,7 @@ function fixture(html, route, initialJobs = [], sourceItems = items) {
           case 'api/media':
             return reply({available: true, ids_by_path: Object.fromEntries(sourceItems.map(item => [item.path, item.id]))});
           case 'api/organization':
+            if(delayFolders && ['folder-preview','folder-apply'].includes(payload?.action))return new Promise((resolve,reject)=>folderRequests.push({payload,resolve:value=>resolve(reply(value)),reject}));
             if(payload?.action==='folder-preview')return reply({folder:payload.folder,revision:'r',
               changed_count:payload.ids.length,reset_count:payload.ids.length,
               items:sourceItems.filter(item=>payload.ids.includes(item.id)).map(item=>({path:item.path,before:item.suggested_path,after:payload.folder+'/'+item.name,changed:true}))});
@@ -130,7 +132,7 @@ function fixture(html, route, initialJobs = [], sourceItems = items) {
       };
     },
   });
-  return {dom, errors, calls, userRequests, setUsers:value=>{userSnapshot=value;}, deferUsers:()=>{delayUsers=true;}, basketRequests, deferBasket:()=>{delayBasket=true;}, resultRequests, copyRequests, remainingRequests, mediaRequests, previewRequests, failPreview:message=>rejectPreview(Error(message)), deferResults:() => {delayResults = true;}, finish: preview => completePreview(preview),
+  return {dom, errors, calls, folderRequests, deferFolders:()=>{delayFolders=true;}, userRequests, setUsers:value=>{userSnapshot=value;}, deferUsers:()=>{delayUsers=true;}, basketRequests, deferBasket:()=>{delayBasket=true;}, resultRequests, copyRequests, remainingRequests, mediaRequests, previewRequests, failPreview:message=>rejectPreview(Error(message)), deferResults:() => {delayResults = true;}, finish: preview => completePreview(preview),
     failStart:() => failStart(), stop:succeeds => completeStop(succeeds), updateJobs:jobs => {operationJobs = jobs;},
     finishHistory:() => {assert(completeHistory); completeHistory(); completeHistory = null;},
     waitingHistory:() => Boolean(completeHistory)};
@@ -1024,6 +1026,41 @@ async function verifyBatchFolderReviewContext() {
   } finally {dom.window.close();}
 }
 
+
+async function verifyBatchFolderPendingControls() {
+  const source=items.map((item,index)=>({...item,kind:index%2?'视频':'照片'}));
+  const ui=fixture(organize,'organize.html',[],source);
+  const {dom,calls,errors,folderRequests}=ui,{document}=dom.window;
+  const node=id=>get(document,id);
+  const locked=()=>['input','preview','save','cancel'].forEach(suffix=>assert(node('batch-folder-'+suffix).disabled, suffix+' must wait'));
+  try {
+    await until(()=>dom.window.eval('!!data&&!saving&&!operating'),'mixed media ready');
+    dom.window.eval('selected=new Set(data.items.slice(0,200).map(item=>item.id));render()');
+    node('batch-folder').click();change(dom.window,node('batch-folder-input'),'核对/混合媒体');
+    ui.deferFolders();node('batch-folder-preview').click();locked();
+    assert(node('batch-folder-preview').textContent.includes('正在核对'));
+    node('batch-folder-preview').click();node('batch-folder-cancel').click();
+    assert.equal(folderRequests.length,1);assert(node('batch-folder-dialog').open);
+    const escape=new dom.window.Event('cancel',{cancelable:true});node('batch-folder-dialog').dispatchEvent(escape);assert(escape.defaultPrevented);
+    folderRequests[0].reject(Error('核对暂时失败'));
+    await until(()=>!node('batch-folder-preview').disabled,'preview failure unlocks controls');
+    assert(!node('batch-folder-input').disabled&&!node('batch-folder-cancel').disabled);
+    assert.equal(dom.window.eval('selected.size'),200);assert(node('batch-folder-save').disabled);
+    assert.equal(node('batch-folder-input').value,'核对/混合媒体');
+    node('batch-folder-preview').click();
+    folderRequests[1].resolve({folder:'核对/混合媒体',revision:'r',changed_count:200,reset_count:200,items:source.slice(0,200).map(item=>({path:item.path,before:item.suggested_path,after:'核对/混合媒体/'+item.name,changed:true}))});
+    await until(()=>!node('batch-folder-save').disabled,'explicit retry ready');node('batch-folder-save').click();locked();
+    assert(node('batch-folder-save').textContent.includes('正在保存'));
+    node('batch-folder-save').click();node('batch-folder-cancel').click();assert.equal(folderRequests.length,3);
+    folderRequests[2].reject(Error('计划已变化'));
+    await until(()=>!node('batch-folder-cancel').disabled,'save failure unlocks controls');
+    assert(node('batch-folder-save').disabled);assert.equal(dom.window.eval('selected.size'),200);
+    assert(node('batch-folder-error').textContent.includes('计划已变化'));
+    node('batch-folder-cancel').click();assert(!node('batch-folder-dialog').open);
+    assert.equal(calls.filter(call=>call.path==='api/operations/start').length,0);assert.deepEqual(errors,[]);
+  } finally {dom.window.close();}
+}
+
 async function verifyOperationRecovery() {
   const planned = items.map(item => ({...item, target:item.path + '.copy'}));
   const job = {id:'c'.repeat(24), mode:'copy', total:201, status:'cancelled', planned_items:planned,
@@ -1098,7 +1135,7 @@ async function verifyOperationRecovery() {
   }
 }
 
-(async () => { await verifyDuplicates(); await verifyCancelledDuplicateReview(); await verifyWorkspace(); await verifyOperationProgress(); await verifyOperationRecovery(); await verifyBatchFolderReviewContext(); await verifyPhotoViewerFallback(); await verifyPhotoViewerActions(); await verifySharedOriginalOpen(); await verifySharedVideoOpen(); await verifyBrowseSelectionScope(); await verifyBasketControls(); await verifyWallUserControls(); await verifyLargeConfirmation(); await verifyExternalBatchConfirmation(); await verifyCancellablePreviewWait(); await verifyPendingSubmission(); await verifyResultNavigation(); await verifyOrganizedCopyCards(); })().catch(error => {
+(async () => { await verifyDuplicates(); await verifyCancelledDuplicateReview(); await verifyWorkspace(); await verifyOperationProgress(); await verifyOperationRecovery(); await verifyBatchFolderReviewContext(); await verifyBatchFolderPendingControls(); await verifyPhotoViewerFallback(); await verifyPhotoViewerActions(); await verifySharedOriginalOpen(); await verifySharedVideoOpen(); await verifyBrowseSelectionScope(); await verifyBasketControls(); await verifyWallUserControls(); await verifyLargeConfirmation(); await verifyExternalBatchConfirmation(); await verifyCancellablePreviewWait(); await verifyPendingSubmission(); await verifyResultNavigation(); await verifyOrganizedCopyCards(); })().catch(error => {
   console.error(error);
   process.exitCode = 1;
 });

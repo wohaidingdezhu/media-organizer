@@ -144,22 +144,25 @@ function syncBrowseControls(){
   if(typeof syncOrganizedCards==='function')syncOrganizedCards();
   if(typeof syncQuickIssueControls==='function')syncQuickIssueControls();
   $('reset-filters').disabled=saving;
+  $('batch-folder-preview').textContent=folderPending==='preview'?'正在核对…':'预览分类调整';
+  $('batch-folder-save').textContent=folderPending==='save'?'正在保存…':'确认保存计划';
   $('batch-folder-save').disabled=saving||operating||!folderPreview||!folderPreview.changed_count;
   if(pictureView)syncPictureViewer();
 }
 $('picture-viewer').addEventListener('keydown',event=>{if(pictureCompare||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||['INPUT','TEXTAREA','SELECT'].includes(event.target.tagName))return;if(event.key==='ArrowLeft'||event.key==='ArrowRight'){event.preventDefault();turnPicture(event.key==='ArrowLeft'?-1:1);}});
 $('picture-viewer').addEventListener('close',()=>{pictureSession++;pictureSequence=[];pictureIndex=0;pictureCopies=false;pictureCompare=false;pictureFailures.clear();setPictureError('');});
 $('reset-filters').onclick=()=>{if(saving)return;for(const id of filters)$(id).value='';wallUsers.reset();folderBrowser.reset();if($('view-mode').value==='wall')$('kind').value='照片';page=0;selected.clear();$('notice').textContent='已重置筛选，勾选项已清空。';render();};
+let folderPending='';
 function clearFolderPreview(){folderPreview=null;$('batch-folder-items').replaceChildren();$('batch-folder-summary').textContent='';$('batch-folder-save').disabled=true;}
 function folderError(message){$('batch-folder-error').textContent=message||'';$('batch-folder-error').hidden=!message;}
 $('batch-folder').onclick=()=>{if(saving||operating||!selected.size||selected.size>200)return;folderIds=[...selected];clearFolderPreview();folderError();const chosen=data.items.filter(item=>selected.has(item.id)),folders=new Set(chosen.map(folderOf));$('batch-folder-input').value=folders.size===1&&chosen.every(item=>item.selectable)?[...folders][0]:'';$('batch-folder-dialog').showModal();$('batch-folder-input').focus();};
 $('batch-folder-input').oninput=()=>{clearFolderPreview();folderError();};
-$('batch-folder-preview').onclick=async()=>{if(saving||operating)return;clearFolderPreview();folderError();saving=true;render();try{folderPreview=await request({action:'folder-preview',ids:folderIds,folder:$('batch-folder-input').value});$('batch-folder-summary').textContent=`${folderPreview.items.length} 项 · ${folderPreview.changed_count} 项位置变化 · ${folderPreview.reset_count} 项需重新核对；尚未保存`;
+$('batch-folder-preview').onclick=async()=>{if(saving||operating)return;clearFolderPreview();folderError();folderPending='preview';$('batch-folder-summary').textContent=`正在核对 ${folderIds.length} 项分类调整，请稍候…`;saving=true;render();try{folderPreview=await request({action:'folder-preview',ids:folderIds,folder:$('batch-folder-input').value});$('batch-folder-summary').textContent=`${folderPreview.items.length} 项 · ${folderPreview.changed_count} 项位置变化 · ${folderPreview.reset_count} 项需重新核对；尚未保存`;
   for(const item of folderPreview.items){const row=make('li');row.append(make('div','path',item.path),make('div','path',item.before+' → '+item.after),make('p','minor',item.changed?'位置变化，保存后为待核对':'位置未变，保留当前状态'));$('batch-folder-items').append(row);}
-}catch(err){folderError(err.message);}finally{saving=false;render();}};
-$('batch-folder-save').onclick=async()=>{if(saving||operating||!folderPreview||!folderPreview.changed_count)return;const preview=folderPreview;saving=true;folderError();render();try{data=await request({action:'folder-apply',ids:folderIds,folder:preview.folder,revision:preview.revision});selected=new Set(folderIds);buildFolders();wallUsers.reset();folderBrowser.reset();for(const id of filters)$(id).value='';$('risk').value='selected';if($('view-mode').value==='wall')$('kind').value='照片';page=0;$('batch-folder-dialog').close();$('notice').textContent=`已保存 ${preview.changed_count} 项分类调整。请核对并纳入计划，再预览复制；原件不变。`;}
-catch(err){clearFolderPreview();folderError(err.message+'；请取消后读取最新进度，再重新预览。');}finally{saving=false;render();}};
-$('batch-folder-cancel').onclick=()=>{$('batch-folder-dialog').close();clearFolderPreview();};
+}catch(err){$('batch-folder-summary').textContent='核对未完成，勾选和目录输入已保留，可重试。';folderError(err.message);}finally{folderPending='';saving=false;render();}};
+$('batch-folder-save').onclick=async()=>{if(saving||operating||!folderPreview||!folderPreview.changed_count)return;const preview=folderPreview;folderPending='save';$('batch-folder-summary').textContent=`正在保存 ${folderIds.length} 项分类计划，请稍候…`;saving=true;folderError();render();try{data=await request({action:'folder-apply',ids:folderIds,folder:preview.folder,revision:preview.revision});selected=new Set(folderIds);buildFolders();wallUsers.reset();folderBrowser.reset();for(const id of filters)$(id).value='';$('risk').value='selected';if($('view-mode').value==='wall')$('kind').value='照片';page=0;$('batch-folder-dialog').close();$('notice').textContent=`已保存 ${preview.changed_count} 项分类调整。请核对并纳入计划，再预览复制；原件不变。`;}
+catch(err){clearFolderPreview();folderError(err.message+'；请取消后读取最新进度，再重新预览。');}finally{folderPending='';saving=false;render();}};
+$('batch-folder-cancel').onclick=()=>{if(saving||operating)return;$('batch-folder-dialog').close();clearFolderPreview();};
 $('batch-folder-dialog').addEventListener('cancel',event=>{if(saving)event.preventDefault();});
 $('select-all-current').onclick=()=>{const items=pageItems.filter(item=>!handledTrash.has(item.path)),all=items.every(item=>selected.has(item.id));for(const item of items){if(all)selected.delete(item.id);else selected.add(item.id);}render();};
 $('compare').onclick=()=>viewPictures(data.items.filter(item=>selected.has(item.id)));
