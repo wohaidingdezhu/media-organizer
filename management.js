@@ -471,6 +471,7 @@ async function openOrganizedCopy(item,action,button,onError=error){
   }
 }
 const organizedPendingActions=new Map();
+let organizedBrowseCache=null;
 let organizedRefreshRevision=0,organizedNavigationView,organizedCardsView,organizedCardsState;
 function organizedCopyPending(id){return organizedPendingActions.has(id);}
 function syncOrganizedCards(){
@@ -502,7 +503,14 @@ function navigateOrganizedResults(key){
   organizedNode=key;organizedPage=organizedFolderPage=0;$('organized-search').value='';renderOrganizedResults();
 }
 function renderOrganizedResults(){
-  const view=organizedResultView(organizedItems,{key:organizedNode,kind:$('organized-kind').value,query:$('organized-search').value,order:$('organized-sort').value,descendants:$('organized-descendants').checked});
+  const options={key:organizedNode,kind:$('organized-kind').value,query:$('organized-search').value,order:$('organized-sort').value,descendants:$('organized-descendants').checked};
+  const signature=JSON.stringify(options);
+  if(!organizedBrowseCache||organizedBrowseCache.items!==organizedItems||organizedBrowseCache.signature!==signature){
+    const view=organizedResultView(organizedItems,options);
+    // Retain only the current view. Paging and thumbnail updates do not change its scope.
+    organizedBrowseCache={items:organizedItems,signature:JSON.stringify({...options,key:view.active.key}),view};
+  }
+  const view=organizedBrowseCache.view;
   const {active:node,folders,rows,ancestors}=view;organizedNode=node.key;
   const folderPages=Math.max(1,Math.ceil(folders.length/30));organizedFolderPage=Math.max(0,Math.min(organizedFolderPage,folderPages-1));
   if(!organizedNavigationView)organizedNavigationView=mountOrganizedNavigation($('organized-breadcrumbs'),$('organized-folders'),navigateOrganizedResults);
