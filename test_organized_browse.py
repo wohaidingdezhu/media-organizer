@@ -124,6 +124,31 @@ assert.equal(calls.length,0);
 })().catch(error=>{console.error(error);process.exitCode=1;});
 ''')
 
+    def test_large_mixed_result_paging_reuses_view_but_refresh_and_filters_recompute(self):
+        self.node(r'''
+(async()=>{
+records=Array.from({length:5000},(_,i)=>copy('m'+i,[i%2?'C:\\copies':'/copies','album'+(i%65)],'media'+i+(i%2?'.mp4':'.jpg'),i%2?'视频':'照片',i+1));
+let computations=0;const compute=scope.organizedResultView;
+scope.organizedResultView=(...args)=>{computations++;return compute(...args);};
+await scope.refreshOrganizedResults();assert.equal(computations,1);
+const root=scope.organizedNode;
+for(let i=0;i<4;i++){$('organized-next').onclick();$('organized-previous').onclick();}
+assert.equal(computations,1,'paging rebuilt the entire result tree');assert.equal(cards().length,50);
+scope.navigateOrganizedResults(JSON.stringify(['C:\\copies']));assert.equal(computations,2);
+$('organized-folder-next').onclick();$('organized-folder-previous').onclick();assert.equal(computations,2);
+for(const [id,value] of [['organized-kind','视频'],['organized-sort','size'],['organized-search','media1']]){
+const before=computations;$(id).value=value;$(id)[id==='organized-search'?'oninput':'onchange']();assert.equal(computations,before+1);
+const expected=compute(records,{key:scope.organizedNode,kind:$('organized-kind').value,query:$('organized-search').value,order:$('organized-sort').value,descendants:$('organized-descendants').checked});
+assert.equal(cards().length,Math.min(50,expected.rows.length));assert.equal(vm.runInContext('organizedCardsState.sequence.length',scope),expected.rows.length);
+assert.deepEqual(Array.from(vm.runInContext('organizedCardsState.sequence',scope),item=>item.id),expected.rows.map(item=>item.id));
+}
+let before=computations;$('organized-descendants').checked=false;$('organized-descendants').onchange();assert.equal(computations,before+1);
+before=computations;records=[copy('new',['C:\\copies'],'media1.mp4','视频',900)];await scope.refreshOrganizedResults();assert.equal(computations,before+1);assert.equal(cards().length,1);
+records=[];await scope.refreshOrganizedResults();assert.equal(computations,before+2);assert.equal(cards().length,0);assert.equal(scope.organizedNode,root);
+assert.equal(calls.length,0);
+})().catch(error=>{console.error(error);process.exitCode=1;});
+''')
+
     def test_copy_launch_lock_survives_rerender_page_roundtrip_and_recovers_after_failure(self):
         self.node(r'''
 (async()=>{

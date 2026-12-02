@@ -169,6 +169,9 @@ class MissingRecoveryTests(unittest.TestCase):
         self.assertIn('400', headers)
         self.assertEqual(result['missing_count'], 1)
         self.assertEqual(self.center()['missing_files'], 1)
+        # Center loading starts an asynchronous check. Drain it before renaming
+        # the generated directory: Windows rejects renames while it is in use.
+        self.run_check()
         # An inaccessible root is not evidence of a missing file and restores
         # the previously hidden entry until the source is available again.
         self.source.rename(self.output / 'offline')
