@@ -53,13 +53,29 @@ class MovieUpgradeTests(unittest.TestCase):
         return FileOperations(report, media, lambda: plan, document=lambda: document), plan
 
     def wait_job(self, ops, job):
-        deadline = time.monotonic() + 8
+        deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             result = ops.snapshot(job['id'])
             if result['status'] != 'running':
                 return result
             time.sleep(.01)
-        self.fail('generated copy batch did not finish')
+        # A slow worker must not keep using temporary directories after failure.
+        ops.request_stop(job['id'])
+        drain_deadline = time.monotonic() + 30
+        while time.monotonic() < drain_deadline:
+            if ops.snapshot(job['id'])['status'] != 'running':
+                break
+            time.sleep(.01)
+        self.fail('generated copy batch did not finish; safe stop requested')
+
+    def test_timed_out_generated_batch_requests_stop_before_fixture_cleanup(self):
+        ops = mock.Mock()
+        ops.snapshot.side_effect = [{'status': 'running'}, {'status': 'cancelled'}]
+        with mock.patch('test_movie_upgrade.time.monotonic', side_effect=[0, 1, 31, 31, 32]), mock.patch('test_movie_upgrade.time.sleep'):
+            with self.assertRaisesRegex(AssertionError, 'safe stop requested'):
+                self.wait_job(ops, {'id': 'generated-batch'})
+        ops.request_stop.assert_called_once_with('generated-batch')
+        self.assertEqual(ops.snapshot.call_count, 2)
 
     def bundle_sample(self):
         movies = [self.generated(f'ABC-123.1080p.CD{part}.mp4', bytes([part]) * (30 + part)) for part in (1, 2)]

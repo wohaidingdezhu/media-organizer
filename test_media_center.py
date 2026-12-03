@@ -332,6 +332,24 @@ operationState={running:false,warnings:[]};review.exact=[];items=[copies[1]];hid
 $('center-content').children[0].children[1].onclick();assert(cards().every(card=>!keep(card)));assert.equal(calls.length,0);
 """)
 
+    def test_keep_feedback_preserves_cross_group_selection_at_limit_and_explains_success(self):
+        self.run_ui(r"""
+const generated=Array.from({length:204},(_,i)=>{const base=i<201?photo:movie;return {...base,id:(i+1000).toString(16).padStart(64,'0'),title:'Generated '+i,files:[{...base.files[0],id:(i+1).toString(16).padStart(64,'0'),path:'/generated/feedback-'+i+(i<201?'.jpg':'.mp4')}]};});
+items=generated;access.ids_by_path=Object.fromEntries(items.flatMap(item=>item.files.map(file=>[file.path,file.id])));
+const entries=items.map((item,i)=>({...item.files[0],name:item.title,kind:i<201?'photo':'video',owner:item.id}));
+review={exact:[{sha256:'1'.repeat(64),files:entries.slice(0,201)},{sha256:'2'.repeat(64),files:entries.slice(201)}],similar:[],warnings:[]};location.hash='#review';events.hashchange();await $('center-refresh').onclick();
+const groups=()=>$('center-content').children.filter(n=>n.className==='review-group');
+const keep=()=>groups()[1].children.find(n=>n.className==='review-files').children[0].children.find(n=>n.className==='actions').children.find(n=>n.textContent==='保留这份，勾选其余');
+const feedback=()=>$('center-content').children.find(n=>n.className==='actions review-batch').children.find(n=>n.className==='review-selection-feedback');
+const picks=()=>groups().flatMap(group=>group.children.find(n=>n.className==='review-files').children).map(card=>card.children[0].children.find(n=>n.tagName==='INPUT'));
+const chosen=()=>picks().filter(input=>input.checked).map(input=>input.attrs['aria-label']);
+const original=chosen();assert.equal(original.length,200);keep().onclick();assert.deepEqual(chosen(),original);assert(feedback().textContent.includes('超过 200'));assert(feedback().textContent.includes('已保留原选择'));
+picks()[0].onchange({target:{checked:false}});picks()[1].onchange({target:{checked:false}});keep().onclick();
+assert.equal(chosen().length,200);assert(!chosen().includes('选择清理 '+entries[201].path));assert(chosen().includes('选择清理 '+entries[202].path)&&chosen().includes('选择清理 '+entries[203].path));
+assert(feedback().textContent.includes('本组已勾选 2'));assert(feedback().textContent.includes('合计 200'));assert(feedback().textContent.includes('其他组选择已保留'));
+assert.equal(operations.length,0);assert.equal(calls.length,0);
+""")
+
     def test_keep_copy_limits_large_groups_and_works_for_movie_files(self):
         self.run_ui(r"""
 const copies=Array.from({length:202},(_,n)=>({...movie,id:(n+10).toString(16).padStart(64,'0'),files:[{...movie.files[0],id:(n+1000).toString(16).padStart(64,'0'),path:'C:\\生成样例\\影片'+n+'.mp4'}]}));items=copies;for(const item of copies)access.ids_by_path[item.files[0].path]=item.files[0].id;

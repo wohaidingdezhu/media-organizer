@@ -478,9 +478,14 @@ function reviewKeep(group, id) {
   const next = new Set(reviewSelected);
   for (const {file} of group.files) next.delete(file.id);
   for (const {file} of group.files) if (file.id !== id) next.add(file.id);
-  if (next.size > 200) { message('合计超过200个文件，请先清理当前选择。'); return; }
+  if (next.size > 200) {
+    reviewFeedback = `合计将超过 200 个文件（${next.size} 项），已保留原选择。请先处理或减少已选文件，再选择本组。`;
+    message(reviewFeedback);
+    syncAvailability();
+    return;
+  }
   reviewSelected = next;
-  reviewFeedback = '';
+  reviewFeedback = `本组已勾选 ${group.files.length-1} 个副本，合计 ${next.size} 个文件；其他组选择已保留。请预览并确认后再清理。`;
   syncAvailability();
 }
 function reviewTrashSelected() {
