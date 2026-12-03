@@ -459,6 +459,13 @@ pager.children.find(node=>node.textContent==='下一页文件夹').onclick();ass
 assert.equal(operations.length,0);
 ''')
 
+    def test_ui_harness_fails_if_behavior_never_finishes_after_startup(self):
+        with self.assertRaisesRegex(AssertionError, 'UI behavior deadline exceeded'):
+            self.run_ui('await new Promise(()=>{});', setup=r'''
+const realSetTimeout=global.setTimeout;
+global.setTimeout=(callback,delay,...args)=>realSetTimeout(callback,delay===20000?0:delay,...args);
+''')
+
     def run_ui(self, assertions, setup=""):
         node=shutil.which('node');self.assertIsNotNone(node)
         code=r'''
@@ -480,10 +487,12 @@ return {ok:true,json:async()=>path==='api/media'?access:{items:items.map(i=>({..
 '''+setup+r'''
 const {mountTestGallery,mountTestReview,mountTestDetail,mountTestNavigation}=require(process.argv[2]);scope.mountCenterGallery=host=>mountTestGallery(host,tag=>new E(tag));scope.mountCenterReview=host=>mountTestReview(host,tag=>new E(tag));scope.mountCenterDetail=(content,buttons)=>mountTestDetail(content,buttons,tag=>new E(tag));scope.mountCenterNavigation=host=>mountTestNavigation(host,tag=>new E(tag));
 vm.createContext(scope);vm.runInContext(fs.readFileSync(process.argv[1],'utf8'),scope);
+// Compilation/Node startup has a separate outer budget; behavior keeps its deadline.
+const behaviorDeadline=setTimeout(()=>{console.error('UI behavior deadline exceeded');process.exit(1);},20000);
 (async()=>{await new Promise(resolve=>setImmediate(resolve));if($('center-error').textContent)throw Error($('center-error').textContent);
 '''+assertions+r'''
-})().catch(error=>{console.error(error);process.exitCode=1;});
+})().catch(error=>{console.error(error);process.exitCode=1;}).finally(()=>clearTimeout(behaviorDeadline));
 '''
         result=subprocess.run([node,'-e',code,str(Path(__file__).with_name('media_center.js')),
-                               str(Path(__file__).parent/'frontend'/'center-view-test.cjs')],capture_output=True,text=True,encoding='utf-8',timeout=20)
+                               str(Path(__file__).parent/'frontend'/'center-view-test.cjs')],capture_output=True,text=True,encoding='utf-8',timeout=60)
         self.assertEqual(result.returncode,0,result.stderr)
