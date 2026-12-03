@@ -68,6 +68,26 @@ view=browse.organizedResultView(items,{key,kind:'视频',descendants:false});ass
 assert.equal(JSON.stringify(items),before,'browse mutated copy records');
 ''')
 
+    def test_all_types_build_one_tree_and_type_filters_keep_correct_directory_counts(self):
+        self.node(r'''
+const context={module:{exports:{}}};vm.createContext(context);
+vm.runInContext(fs.readFileSync(process.argv[1],'utf8'),context);
+const build=context.managementFolderTree;let builds=0;
+context.managementFolderTree=(...args)=>{builds++;return build(...args);};
+const kinds=['照片','视频','XMP'];
+const samples=Array.from({length:5000},(_,i)=>copy('m'+i,[i%2?'C:\\copies':'/copies','album'+i%60],'media'+i,kinds[i%3],i+1));
+const before=JSON.stringify(samples);
+for(const kind of ['',...kinds.slice(0,2),'attachment']){
+builds=0;const options={key:JSON.stringify(['C:\\copies']),kind,order:'size'};
+const actual=context.organizedResultView(samples,options),expected=browse.organizedResultView(samples,options);
+assert.equal(builds,kind?2:1,'all types redundantly rebuilt the same directory tree');
+assert.deepEqual(Array.from(actual.rows,item=>item.id),expected.rows.map(item=>item.id));
+assert.deepEqual(Array.from(actual.folders,item=>[item.path,item.count,item.photos,item.videos,item.bytes]),expected.folders.map(item=>[item.path,item.count,item.photos,item.videos,item.bytes]));
+assert.equal(actual.bytes,expected.bytes);
+}
+assert.equal(JSON.stringify(samples),before,'browsing changed generated copy samples');
+''')
+
     def test_same_named_windows_unc_mac_folders_unicode_and_sibling_scopes_stay_distinct(self):
         self.node(r'''
 const items=[copy('c',['C:\\copies','旅行'],'a.jpg'),copy('d',['D:\\copies','旅行'],'a.jpg'),copy('nas',['\\\\nas\\share','旅行'],'a.jpg'),copy('mac',['/copies','旅行'],'a.jpg'),copy('other',['/copies','旅行2'],'a.jpg'),copy('nfc',['/copies','é'],'é.jpg'),copy('nfd',['/copies','e\u0301'],'e\u0301.jpg')];

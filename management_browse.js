@@ -61,8 +61,8 @@ if(typeof module!=='undefined'&&module.exports)Object.assign(module.exports,{man
 // Successful copy records only; filtering never reads the destination disk.
 function organizedResultView(items, {key='',kind='',query='',order='name',descendants=true}={}) {
   const tree=managementFolderTree(items,'result'),active=tree.get(key)||tree.get('');
-  const typed=items.filter(item=>!kind||(kind==='attachment'?!['照片','视频'].includes(item.kind):item.kind===kind));
-  const filteredTree=managementFolderTree(typed,'result'),node=filteredTree.get(active.key);
+  const typed=kind?items.filter(item=>kind==='attachment'?!['照片','视频'].includes(item.kind):item.kind===kind):items;
+  const filteredTree=kind?managementFolderTree(typed,'result'):tree,node=filteredTree.get(active.key);
   const folders=(node?.children||[]).map(child=>filteredTree.get(child));
   const needle=query.trim().normalize('NFC').toLocaleLowerCase('zh-CN');
   const rows=typed.filter(item=>managementFolderContains(item,active,'result',!!needle||descendants)&&
