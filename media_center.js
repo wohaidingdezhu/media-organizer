@@ -419,19 +419,19 @@ function reviewSelectable(groups) {
 }
 function reviewSelectCopies(groups) {
   const next = new Set();
-  let skipped = 0;
-  for (const group of groups) {
+  let limited = false;
+  groupsLoop: for (const group of groups) {
     if (group.files.length < 2 || !group.files.every(file => canTrash([file.id]))) continue;
     const favorites = group.files.filter(file => byId.get(file.owner)?.favorite);
     const kept = new Set((favorites.length ? favorites : group.files.slice(-1)).map(file => file.id));
     for (const file of group.files) {
       if (kept.has(file.id)) continue;
       if (next.size < 200) next.add(file.id);
-      else skipped++;
+      else { limited = true; break groupsLoop; }
     }
   }
   reviewSelected = next;
-  reviewFeedback = skipped ? '已选前 200 个文件，请分批处理；自动勾选保留已收藏项。'
+  reviewFeedback = limited ? '已选前 200 个文件，请分批处理；自动勾选保留已收藏项。'
     : '已保留所有已收藏项；没有收藏的组保留最后一份。';
 }
 function reviewVisibleIds(groups) {
