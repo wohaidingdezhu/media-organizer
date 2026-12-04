@@ -434,14 +434,20 @@ function reviewSelectCopies(groups) {
   reviewFeedback = limited ? '已选前 200 个文件，请分批处理；自动勾选保留已收藏项。'
     : '已保留所有已收藏项；没有收藏的组保留最后一份。';
 }
-function reviewVisibleIds(groups) {
-  return new Set(groups.flatMap(group => group.files.filter(file => canTrash([file.id])).map(file => file.id)));
+function reviewVisibleIds(groups, limit=Infinity) {
+  const ids = new Set();
+  for (const group of groups) for (const file of group.files) {
+    if (ids.has(file.id) || !canTrash([file.id])) continue;
+    ids.add(file.id);
+    if (ids.size >= limit) return ids;
+  }
+  return ids;
 }
 function reviewChoose(groups) {
   if (!reviewSelectable(groups)) return;
   if (reviewMode === 'exact') reviewSelectCopies(groups);
   else {
-    const ids = reviewVisibleIds(groups);
+    const ids = reviewVisibleIds(groups, 201);
     reviewSelected = new Set([...ids].slice(0, 200));
     reviewFeedback = ids.size > 200 ? '已选前 200 个文件，请分批处理其余文件。'
       : '已选择当前结果中的文件；相似照片可能不同，请逐一核对。';

@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import threading
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 from urllib.parse import urlsplit
@@ -129,6 +131,55 @@ class WorkflowTests(unittest.TestCase):
         self.assertFalse(final['items']);self.assertFalse(list(self.destination.iterdir()))
         self.assertEqual(len(ops.quick_preview(str(self.destination),True)['items']),202)
 
+    def test_queue_transition_waits_for_snapshot_reader_before_replacing_child_journal(self):
+        import copy_queue
+        lock = threading.RLock()
+        entered, saved = threading.Event(), threading.Event()
+        child = {'id': 'generated-child', 'status': 'queued'}
+        job = {'id': 'generated-parent', 'status': 'running'}
+        failures = []
+        records = []
+
+        def stop_requested(_identifier):
+            entered.set()
+            return False
+
+        def save(value):
+            records.append((value['id'], value['status']))
+            if value is child:
+                saved.set()
+
+        def run_child(value, *_args, **_kwargs):
+            with lock:
+                value['status'] = 'complete'
+                save(value)
+
+        operations = SimpleNamespace(lock=lock, report_key='generated',
+            _stop_requested=stop_requested, _save_job=save, _run=run_child)
+
+        def work():
+            try:
+                copy_queue.run(operations, job, [(child, {})], 123)
+            except BaseException as error:
+                failures.append(error)
+
+        with mock.patch('portable_fs.close') as close, mock.patch('file_operations._BATCH_LOCK') as batch_lock:
+            lock.acquire()
+            worker = threading.Thread(target=work)
+            worker.start()
+            try:
+                self.assertTrue(entered.wait(2))
+                self.assertFalse(saved.wait(.1), 'child journal replaced while snapshot reader owns the lock')
+            finally:
+                lock.release()
+                worker.join(3)
+            self.assertFalse(worker.is_alive())
+            self.assertEqual(failures, [])
+            self.assertEqual(records, [('generated-child', 'running'), ('generated-child', 'complete'), ('generated-parent', 'complete')])
+            close.assert_called_once_with(123)
+            batch_lock.release.assert_called_once()
+        self.assertEqual(job['status'], 'complete')
+
     def test_source_changed_in_second_batch_stops_queue_and_does_not_retry(self):
         _, _, _, _, ops=self.batch_sample();preview=ops.quick_preview(str(self.destination),True)
         original=file_operations.copy_one;calls=[]
@@ -141,7 +192,7 @@ class WorkflowTests(unittest.TestCase):
             final=self.wait(ops,ops.start(preview['token']))
         self.assertEqual(final['status'],'stopped')
         self.assertEqual(sum(item['status']=='success' for item in final['items']),200)
-        self.assertEqual(final['items'][-1]['status'],'failed')
+        self.assertEqual(final['items'][-1]['status'],'failed',final)
         self.assertEqual(len(calls),200)
         self.assertTrue(all(Path(item['path']).is_file() for item in preview['items']))
         self.assertTrue(any('不会自动重试' in item['reason'] for item in ops.quick_preview(str(self.destination),True)['skipped']))

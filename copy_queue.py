@@ -57,8 +57,10 @@ def run(operations, job, batches, descriptor):
         for child, preview in batches:
             if operations._stop_requested(job['id']):
                 break
-            child['status'] = 'running'
-            operations._save_job(child)
+            # Snapshot expansion reads child journals under this same lock.
+            with operations.lock:
+                child['status'] = 'running'
+                operations._save_job(child)
             operations._run(child, preview, None, release_batch=False, stop_id=job['id'])
             if child['status'] != 'complete':
                 break
