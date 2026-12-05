@@ -53,6 +53,7 @@ def expand(operations, job):
 
 def run(operations, job, batches, descriptor):
     from file_operations import _ACTIVE_JOBS, _BATCH_LOCK
+    final_status, final_error = 'stopped', None
     try:
         for child, preview in batches:
             if operations._stop_requested(job['id']):
@@ -65,12 +66,15 @@ def run(operations, job, batches, descriptor):
             if child['status'] != 'complete':
                 break
         statuses = [child['status'] for child, _ in batches]
-        job['status'] = ('complete' if all(status == 'complete' for status in statuses) else
+        final_status = ('complete' if all(status == 'complete' for status in statuses) else
                          'cancelled' if operations._stop_requested(job['id']) and not any(status == 'stopped' for status in statuses) else 'stopped')
     except (OSError, ValueError) as error:
-        job.update(status='stopped', error='分批任务已停止，请核对记录：' + str(error))
+        final_error = '分批任务已停止，请核对记录：' + str(error)
     finally:
         with operations.lock:
+            job['status'] = final_status
+            if final_error is not None:
+                job['error'] = final_error
             try:
                 operations._save_job(job)
             except (OSError, ValueError) as error:

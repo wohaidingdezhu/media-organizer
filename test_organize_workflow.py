@@ -180,6 +180,59 @@ class WorkflowTests(unittest.TestCase):
             batch_lock.release.assert_called_once()
         self.assertEqual(job['status'], 'complete')
 
+    def test_terminal_queue_state_waits_for_snapshot_lock_in_success_and_failure(self):
+        import copy_queue
+        for fail in (False, True):
+            with self.subTest(fail=fail):
+                lock = threading.RLock()
+                child_done, resume, published = threading.Event(), threading.Event(), threading.Event()
+                class ObservedJob(dict):
+                    def __setitem__(self, key, value):
+                        super().__setitem__(key, value)
+                        if key == 'status' and value != 'running':
+                            published.set()
+                    def update(self, **values):
+                        for key, value in values.items():
+                            self[key] = value
+                job = ObservedJob(id='generated-parent', status='running')
+                child = {'id': 'generated-child', 'status': 'queued'}
+                failures, saved = [], []
+                def run_child(value, *_args, **_kwargs):
+                    with lock:
+                        value['status'] = 'complete'
+                    child_done.set()
+                    if not resume.wait(3):
+                        raise RuntimeError('generated reader did not release worker')
+                    if fail:
+                        raise OSError('generated finalization failure')
+                operations = SimpleNamespace(lock=lock, report_key='generated',
+                    _stop_requested=lambda _id: False, _save_job=lambda value: saved.append(dict(value)), _run=run_child)
+                def work():
+                    try:
+                        copy_queue.run(operations, job, [(child, {})], 123)
+                    except BaseException as error:
+                        failures.append(error)
+                with mock.patch('portable_fs.close') as close, mock.patch('file_operations._BATCH_LOCK') as batch_lock:
+                    worker = threading.Thread(target=work)
+                    worker.start()
+                    try:
+                        self.assertTrue(child_done.wait(2))
+                        with lock:
+                            resume.set()
+                            self.assertFalse(published.wait(.1), 'terminal state changed while a snapshot reader held the lock')
+                            self.assertEqual(job['status'], 'running')
+                    finally:
+                        resume.set()
+                        worker.join(3)
+                    self.assertFalse(worker.is_alive())
+                    self.assertEqual(failures, [])
+                    self.assertTrue(published.is_set())
+                    self.assertEqual(saved[-1]['status'], 'stopped' if fail else 'complete')
+                    if fail:
+                        self.assertIn('generated finalization failure', saved[-1]['error'])
+                    close.assert_called_once_with(123)
+                    batch_lock.release.assert_called_once()
+
     def test_source_changed_in_second_batch_stops_queue_and_does_not_retry(self):
         _, _, _, _, ops=self.batch_sample();preview=ops.quick_preview(str(self.destination),True)
         original=file_operations.copy_one;calls=[]
