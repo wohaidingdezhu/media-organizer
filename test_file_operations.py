@@ -486,6 +486,7 @@ class OperationTests(unittest.TestCase):
         try:
             self.assertEqual(child.stdout.readline().strip(), 'locked')
             self.assertEqual(self.ops.snapshot(identifier)['status'], 'external_running')
+            self.assertEqual(self.ops.history()['jobs'][0]['status'], 'external_running')
             self.assertTrue(self.ops.request_stop(identifier)['stop_requested'])
             preview = self.ops.preview('copy', self.ids[:1], str(self.destination))
             with self.assertRaisesRegex(ValueError, '另一服务'):
@@ -543,8 +544,13 @@ class OperationTests(unittest.TestCase):
                 'target': str(self.destination/'sample.png'), 'status': 'success'}])
             self.ops._save_job(job)
             return False
-        with mock.patch.object(self.ops, '_record_is_active', side_effect=finished_before_probe):
-            self.assertEqual(self.ops.snapshot(identifier)['status'], 'complete')
+        for history in (False, True):
+            with self.subTest(history=history):
+                job.update(status='running', items=[])
+                self.ops._save_job(job)
+                with mock.patch.object(self.ops, '_record_is_active', side_effect=finished_before_probe):
+                    result = self.ops.history()['jobs'][0] if history else self.ops.snapshot(identifier)
+                    self.assertEqual(result['status'], 'complete')
 
     def test_cancel_copy_during_transfer_and_verification_cleans_only_temporary(self):
         record = self.records[0]

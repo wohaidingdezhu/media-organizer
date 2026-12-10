@@ -180,6 +180,70 @@ class WorkflowTests(unittest.TestCase):
             batch_lock.release.assert_called_once()
         self.assertEqual(job['status'], 'complete')
 
+    def test_history_waits_for_journal_writer_before_reading_records(self):
+        _, _, _, _, ops = self.batch_sample(1)
+        preview = ops.quick_preview(str(self.destination), True)
+        job = self.wait(ops, ops.start(preview['token']))
+        entered, read, listed = threading.Event(), threading.Event(), threading.Event()
+        answers, failures = [], []
+        original = ops._read_job
+        original_listdir = file_operations.os.listdir
+
+        def listdir(*args, **kwargs):
+            listed.set()
+            return original_listdir(*args, **kwargs)
+
+        def read_job(*args, **kwargs):
+            read.set()
+            return original(*args, **kwargs)
+
+        def history():
+            entered.set()
+            try:
+                answers.append(ops.history())
+            except BaseException as error:
+                failures.append(error)
+
+        with mock.patch.object(ops, '_read_job', side_effect=read_job), \
+                mock.patch.object(file_operations.os, 'listdir', side_effect=listdir):
+            worker = threading.Thread(target=history)
+            try:
+                with ops.lock:
+                    worker.start()
+                    self.assertTrue(entered.wait(2))
+                    self.assertFalse(listed.wait(.1), 'history listed a half-prepared queue while its writer held the lock')
+                    self.assertFalse(read.is_set(), 'history opened a journal while its writer held the lock')
+            finally:
+                worker.join(3)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(failures, [])
+        self.assertEqual(answers[0]['warnings'], [])
+        self.assertEqual(answers[0]['jobs'][0]['id'], job['id'])
+
+    def test_reopened_queue_history_does_not_expand_parent_twice(self):
+        report, document, plan, _, ops = self.batch_sample()
+        preview = ops.quick_preview(str(self.destination), True)
+        queued = []
+        with mock.patch('file_operations.threading.Thread.start', autospec=True, side_effect=queued.append):
+            job = ops.start(preview['token'])
+        try:
+            ops.request_stop(job['id'])
+        finally:
+            queued[0].run()
+        reopened = FileOperations(report, MediaActions(document), lambda: plan)
+        with mock.patch.object(reopened, '_read_job', wraps=reopened._read_job) as reading:
+            history = reopened.history()
+        reads = [call.args[0] for call in reading.call_args_list]
+        self.assertEqual(reads.count(job['id']), 1, 'history reloaded and expanded the same parent journal')
+        for child in job['batch_ids']:
+            self.assertEqual(reads.count(child), 2, 'validate each child once through its parent and once as a history entry')
+        self.assertEqual(history['warnings'], [])
+        self.assertEqual(history['record_count'], 1)
+        self.assertEqual(history['jobs'][0]['status'], 'cancelled')
+        self.assertEqual(len(history['jobs'][0]['planned_items']), 202)
+        self.assertFalse(history['jobs'][0]['items'])
+        self.assertFalse(list(self.destination.iterdir()))
+
     def test_terminal_queue_state_waits_for_snapshot_lock_in_success_and_failure(self):
         import copy_queue
         for fail in (False, True):
