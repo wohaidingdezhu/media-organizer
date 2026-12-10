@@ -863,58 +863,67 @@ class FileOperations:
 
     def snapshot(self, identifier):
         with self.lock:
-            if not isinstance(identifier, str) or len(identifier) != 24 or any(char not in "0123456789abcdef" for char in identifier):
-                raise ValueError("操作记录不存在")
-            if identifier in self.jobs:
-                job = json.loads(json.dumps(self.jobs[identifier]))
-                if job["status"] == "running":
-                    job["stop_requested"] = self._stop_requested(identifier)
-                if job.get("queue"):
-                    from copy_queue import expand
-                    job = expand(self, job)
-                return job
-            active = _ACTIVE_JOBS.get((self.report_key, identifier))
-            if active is not None:
-                job = json.loads(json.dumps(active))
+            return self._snapshot(identifier)
+
+    def _snapshot(self, identifier, record=None):
+        """Caller holds self.lock; record is an already validated disk journal."""
+        if not isinstance(identifier, str) or len(identifier) != 24 or any(char not in "0123456789abcdef" for char in identifier):
+            raise ValueError("操作记录不存在")
+        if identifier in self.jobs:
+            job = json.loads(json.dumps(self.jobs[identifier]))
+            if job["status"] == "running":
                 job["stop_requested"] = self._stop_requested(identifier)
-                if job.get("queue"):
-                    from copy_queue import expand
-                    job = expand(self, job)
-                return job
-            job = self._read_job(identifier)
-            if job.get("status") == "running":
-                if self._record_is_active(identifier):
-                    job["status"] = "external_running"
-                    job["stop_requested"] = self._stop_requested(identifier)
-                    job["error"] = "另一服务正在执行此操作，进度会自动更新。请保持执行服务运行。"
-                else:
-                    # The owning process may have finished just before the lock probe.
-                    job = self._read_job(identifier)
-                    if job["status"] != "running":
-                        return job
-                    job["status"] = "interrupted"
-                    job["error"] = "服务已停止，部分结果可能未确认。请核对原文件、目标位置或废纸篓 / 回收站后再处理。"
+            if job.get("queue"):
+                from copy_queue import expand
+                job = expand(self, job)
             return job
+        active = _ACTIVE_JOBS.get((self.report_key, identifier))
+        if active is not None:
+            job = json.loads(json.dumps(active))
+            job["stop_requested"] = self._stop_requested(identifier)
+            if job.get("queue"):
+                from copy_queue import expand
+                job = expand(self, job)
+            return job
+        job = record if record is not None else self._read_job(identifier)
+        if job.get("status") == "running":
+            if self._record_is_active(identifier):
+                job["status"] = "external_running"
+                job["stop_requested"] = self._stop_requested(identifier)
+                job["error"] = "另一服务正在执行此操作，进度会自动更新。请保持执行服务运行。"
+            else:
+                # The owning process may have finished just before the lock probe.
+                job = self._read_job(identifier)
+                if job["status"] != "running":
+                    return job
+                job["status"] = "interrupted"
+                job["error"] = "服务已停止，部分结果可能未确认。请核对原文件、目标位置或废纸篓 / 回收站后再处理。"
+        return job
 
     def _history(self):
         directory = self.operation_root / "operations"
-        try:
-            descriptor = open_directory(directory)
-        except FileNotFoundError:
-            return {"jobs": [], "warnings": []}
-        try:
-            names = sorted((name[:-5] for name in os.listdir(descriptor) if name.endswith('.json')))
-        finally:
-            os.close(descriptor)
+        with self.lock:
+            try:
+                descriptor = open_directory(directory)
+            except FileNotFoundError:
+                return {"jobs": [], "warnings": []}
+            try:
+                names = sorted((name[:-5] for name in os.listdir(descriptor) if name.endswith('.json')))
+            finally:
+                os.close(descriptor)
         jobs, warnings = [], []
+        known_ids = set(names)
         for identifier in names:
             try:
-                entry = self._read_job(identifier)
-                if entry.get('queue_parent'):
-                    if entry['queue_parent'] not in names:
-                        raise ValueError('子批次缺少主任务记录，请核对')
-                    continue
-                jobs.append(self.snapshot(identifier))
+                # Read and expand journals under the same lock as their writers.
+                # Reuse the checked record instead of expanding a queue twice.
+                with self.lock:
+                    entry = self._read_job(identifier)
+                    if entry.get('queue_parent'):
+                        if entry['queue_parent'] not in known_ids:
+                            raise ValueError('子批次缺少主任务记录，请核对')
+                        continue
+                    jobs.append(self._snapshot(identifier, entry))
             except (OSError, ValueError, TypeError) as error:
                 warnings.append("记录 " + identifier + " 读取失败：" + str(error))
         jobs.sort(key=lambda job: (job["status"] in {"running", "external_running"}, str(job.get("created_at", ""))), reverse=True)
