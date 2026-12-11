@@ -306,7 +306,12 @@ function operationItemText(job,item){
 }
 function renderOperationView(view){
   const query=view.query.trim().toLocaleLowerCase(),status=view.filterStatus;
-  const rows=view.records.filter(item=>(!status||operationItemState(view.job,item)===status)&&(!query||(item.path+' '+item.target+' '+(item.trashed_path||'')+' '+(item.error||'')).toLocaleLowerCase().includes(query)));
+  const active=activeOperation(view.job),cached=view.filtered;
+  if(!cached||cached.records!==view.records||cached.query!==query||cached.status!==status||cached.active!==active){
+    const rows=!status&&!query?view.records:view.records.filter(item=>(!status||operationItemState(view.job,item)===status)&&(!query||(item.path+' '+item.target+' '+(item.trashed_path||'')+' '+(item.error||'')).toLocaleLowerCase().includes(query)));
+    view.filtered={records:view.records,query,status,active,rows};
+  }
+  const rows=view.filtered.rows;
   const pages=Math.max(1,Math.ceil(rows.length/50));view.page=Math.max(0,Math.min(view.page,pages-1));
   view.pages=pages;
   view.renderer.render({id:view.job.id,job:view.job,counts:view.counts,active:activeOperation(view.job),
