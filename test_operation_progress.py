@@ -39,6 +39,28 @@ class OperationProgressTests(unittest.TestCase):
                                 capture_output=True, text=True, encoding='utf-8', timeout=20)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_paging_reuses_search_results_and_polling_invalidates_them(self):
+        self.run_ui(r'''
+let reads=0;
+const items=planned.map((item,index)=>({...item,path:item.path+(index%2?'.mp4':'.jpg'),status:'success'}));
+for(const item of items){const path=item.path;Object.defineProperty(item,'path',{get(){reads++;return path;},enumerable:true});}
+const record=job({status:'complete',items,planned_items:undefined});
+const card=scope.operationCard(record),search=all(card).find(node=>node.tag==='input');
+search.value='source-';search.oninput();reads=0;
+for(let page=0;page<10;page++)control(card,'下一页明细').onclick();
+check(reads<2000,'paging searched all 10,000 records again: '+reads);
+check(text(card).includes('第 11/200 页'),'cached page position changed');
+search.value='source-09999';search.oninput();
+check(text(card).includes('明细 1/10000 项')&&text(card).includes('source-09999'),'new query reused old matches');
+scope.operationCard({...record,items:items.slice(0,9999)});
+check(text(card).includes('当前筛选没有文件'),'polling retained a stale matched record');
+search.value='';search.oninput();const filter=all(card).find(node=>node.tag==='select');
+filter.value='attention';filter.onchange();check(text(card).includes('当前筛选没有文件'),'new status reused old matches');
+scope.operationCard({...record,items:[...items.slice(0,9999),{...planned[9999],status:'failed',error:'generated disk offline'}]});
+check(text(card).includes('generated disk offline')&&text(card).includes('明细 1/10000 项'),'poll did not refresh failure filter');
+filter.value='';filter.onchange();check(text(card).includes('第 1/200 页'),'clearing filter lost the full list');
+''')
+
     def test_all_ten_thousand_items_are_reachable_without_creating_ten_thousand_rows(self):
         self.run_ui(r'''
 const record=job(),card=scope.operationCard(record);
