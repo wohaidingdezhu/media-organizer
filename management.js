@@ -373,13 +373,20 @@ async function reviewRemaining(id){
   try{
     const advice=await api('api/operations/'+id+'/remaining');
     if(operationViews.get(id)!==view||!view.canReview||operating)return;
+    if(advice?.mode!==view.job.mode||!Array.isArray(advice.ids)||!Array.isArray(advice.skipped))
+      throw Error('未处理项与批次记录不匹配，请重新核对。');
+    const guidance=advice.mode==='trash'?'请核对原文件，再重新预览并确认移到废纸篓 / 回收站。':'请核对分类位置与目标文件夹，再重新预览确认。';
+    const message=advice.ids.length
+      ?`已勾选 ${advice.ids.length} 项，跳过 ${advice.skipped.length} 项。${guidance}`
+      :`本批次跳过 ${advice.skipped.length} 项，没有可继续勾选的文件。已保留当前勾选和筛选。`;
+    view.recovery={advice,message};
+    $('notice').textContent=message;
+    if(!advice.ids.length)return;
     wallUsers.reset();folderBrowser.reset();
     selected=new Set(advice.ids);
-    showSelection=advice.ids.length>0;
+    showSelection=true;
     for(const filter of filters)$(filter).value='';
     $('risk').value='selected';$('view-mode').value='list';page=0;
-    view.recovery={advice};
-    $('notice').textContent=advice.ids.length?`已勾选 ${advice.ids.length} 个未处理文件。请核对分类位置与目标文件夹，再重新预览确认。`:'没有可直接继续核对的文件，请查看此批次的跳过原因。';
   }catch(err){if(operationViews.get(id)===view){view.recovery={error:err.message};error(err.message);}}
   finally{saving=false;view.recovering=false;render();if(operationViews.get(id)===view){operationCard(view.job);if(showSelection)$('selection').scrollIntoView({block:'start'});}}
 }
