@@ -787,6 +787,51 @@ async function verifyBasketControls() {
   } finally {dom.window.close();}
 }
 
+async function verifyWorkspaceBatchLimits() {
+  const source = items.map((item,index) => ({...item, state:'include', kind:index%2?'视频':'照片'}));
+  const ui = fixture(organize, 'organize.html', [], source);
+  const {dom, calls, errors} = ui, {document} = dom.window;
+  const node = id => get(document,id);
+  const run = code => dom.window.eval(code);
+  try {
+    await until(() => document.querySelector('#rows [data-trash-id]')?.disabled === false && run('basketReady'), 'mixed media ready');
+    for(let page=0;page<5;page++) {
+      if(page)node('next').click();
+      node(page%2?'select-page':'select-all-current').click();
+    }
+    assert.equal(run('selected.size'),201);
+    assert(node('trash-files').disabled && node('copy-files').disabled && node('batch-folder').disabled);
+    assert(node('selection').textContent.includes('减少 1 项'));
+    assert(!node('hold').disabled && !node('include').disabled,'plan status has a separate limit');
+    assert(node('basket-add').disabled && node('basket-summary').textContent.includes('超出 1 项'));
+    node('trash-files').click();node('copy-files').click();node('basket-add').click();
+    assert(!ui.previewRequests.length && !calls.some(c=>c.path==='api/basket' && c.payload));
+
+    await until(() => document.querySelectorAll('#rows input').length===1, 'last page ready');
+    document.querySelector('#rows [data-trash-id]').click();
+    assert.equal(ui.previewRequests.length,1,'single file preview stays available');
+    node('execution-cancel').click();
+    assert.equal(run('selected.size'),201);
+    change(dom.window,node('risk'),'selected');
+    for(let page=0;page<4;page++)node('next').click();
+    await until(() => document.querySelectorAll('#rows input').length===1 && !document.querySelector('#rows input').disabled,'selected tail ready');
+    document.querySelector('#rows input').click();
+    assert.equal(run('selected.size'),200);
+    assert.equal(run('visible.length'),200);
+    assert.equal(run('page'),3,'last deselection should collapse the empty page');
+    assert(!node('trash-files').disabled && !node('copy-files').disabled && !node('basket-add').disabled);
+    run('acceptBasket({ids:[...selected].slice(0,1),limit:200});updateBasketControls()');
+    assert(!node('basket-add').disabled,'a selected file already in the basket must not count twice');
+    run('acceptBasket({ids:[data.items.find(item=>!selected.has(item.id)).id],limit:200});updateBasketControls()');
+    assert(node('basket-add').disabled && node('basket-summary').textContent.includes('超出 1 项'));
+    node('trash-files').click();
+    assert.equal(calls.filter(c=>c.path==='api/operations/preview').at(-1).payload.ids.length,200);
+    node('execution-cancel').click();
+    assert(!calls.some(c=>c.path==='api/operations/start'));
+    assert.deepEqual(errors,[]);
+  } finally {dom.window.close();}
+}
+
 async function verifyBrowseSelectionScope() {
   const video = {...items[0], kind:'视频', name:'生成视频.mp4', path:'G:\\生成\\video.mp4'};
   const ui = fixture(organize, 'organize.html', [], [video, ...items.slice(1)]);
@@ -809,6 +854,38 @@ async function verifyBrowseSelectionScope() {
     assert.equal(dom.window.eval('JSON.stringify([...selected])'), before);
     change(dom.window, node('search'), '样例-1');
     assert.equal(dom.window.eval('selected.size'), 0, 'changing the actual filter still clears selection');
+    assert.equal(calls.filter(call => call.path === 'api/operations/start').length, 0);
+    assert.deepEqual(errors, []);
+  } finally {
+    dom.window.close();
+  }
+}
+
+async function verifyWorkspaceSelectionScale() {
+  const {dom,calls,errors} = fixture(organize, 'organize.html');
+  const node = id => get(dom.window.document,id);
+  try {
+    await until(() => dom.window.document.querySelector('#rows input')?.disabled === false, 'selection controls ready');
+    let reads = 0;
+    const large = Array.from({length:50000},(_,i)=>({...items[i%items.length],id:identifier(i+1),path:'generated/'+i}));
+    dom.window.generated = new Proxy(large,{get(target,key){if(typeof key==='string' && /^\d+$/.test(key))reads++;return target[key];}});
+    dom.window.eval('data.items=generated;selected=new Set(data.items.slice(0,104).map(item=>item.id));updateSelection()');
+    reads=0;
+    dom.window.eval('workspaceMediaActions.select(data.items[104],true)');
+    assert(reads<1000,'one checkbox traversed the whole report: '+reads);
+    assert(node('selection').textContent.includes('已勾选 105 项'));
+    dom.window.eval('visible=generated;page=0;renderWorkspacePage()');
+    reads=0;
+    node('next').click();
+    assert.equal(dom.window.eval('pageItems[0].id'),identifier(51));
+    assert.equal(dom.window.eval('selected.size'),105);
+    assert(reads<=50,'paging read outside the next 50 rows: '+reads);
+    dom.window.eval('data.items=data.items.slice(0,1001).map(item=>({...item,bytes:1}));selected=new Set(data.items.map(item=>item.id));updateSelection()');
+    assert(node('selection').textContent.includes('1001 B'),'new report must invalidate old sizes');
+    assert(node('include').disabled && node('hold').disabled && node('pending-action').disabled);
+    assert(!node('clear').disabled && node('selection').textContent.includes('1000'));
+    dom.window.eval('selected.delete(data.items[0].id);updateSelection()');
+    assert(!node('include').disabled && !node('hold').disabled && !node('pending-action').disabled);
     assert.equal(calls.filter(call => call.path === 'api/operations/start').length, 0);
     assert.deepEqual(errors, []);
   } finally {
@@ -1151,7 +1228,7 @@ async function verifyOperationRecovery() {
   }
 }
 
-(async () => { await verifyDuplicates(); await verifyCancelledDuplicateReview(); await verifyWorkspace(); await verifyOperationProgress(); await verifyOperationRecovery(); await verifyBatchFolderReviewContext(); await verifyBatchFolderPendingControls(); await verifyPhotoViewerFallback(); await verifyPhotoViewerActions(); await verifySharedOriginalOpen(); await verifySharedVideoOpen(); await verifyBrowseSelectionScope(); await verifyBasketControls(); await verifyWallUserControls(); await verifyLargeConfirmation(); await verifyExternalBatchConfirmation(); await verifyCancellablePreviewWait(); await verifyPendingSubmission(); await verifyResultNavigation(); await verifyOrganizedCopyCards(); })().catch(error => {
+(async () => { await verifyDuplicates(); await verifyCancelledDuplicateReview(); await verifyWorkspace(); await verifyOperationProgress(); await verifyOperationRecovery(); await verifyBatchFolderReviewContext(); await verifyBatchFolderPendingControls(); await verifyPhotoViewerFallback(); await verifyPhotoViewerActions(); await verifySharedOriginalOpen(); await verifySharedVideoOpen(); await verifyBrowseSelectionScope(); await verifyWorkspaceBatchLimits(); await verifyWorkspaceSelectionScale(); await verifyBasketControls(); await verifyWallUserControls(); await verifyLargeConfirmation(); await verifyExternalBatchConfirmation(); await verifyCancellablePreviewWait(); await verifyPendingSubmission(); await verifyResultNavigation(); await verifyOrganizedCopyCards(); })().catch(error => {
   console.error(error);
   process.exitCode = 1;
 });

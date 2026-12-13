@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import quote, unquote, urlsplit
 import webbrowser
 
-from organization_plan import OrganizationPlan
+from organization_plan import MAX_UPDATE_IDS, OrganizationPlan
 from media_actions import MediaActions
 from file_operations import FileOperations
 from cleanup_basket import CleanupBasket
@@ -27,6 +27,8 @@ from media_catalog import photo_catalog, root_status, previous_scan, load_notes,
 
 MAX_TAG_FILE = 1024 * 1024
 MAX_REQUEST = 16 * 1024
+# A state change can carry 1,000 quoted SHA-256 IDs plus JSON separators.
+MAX_STATE_REQUEST = MAX_UPDATE_IDS * 68 + 256
 _TAG_LOCKS = {}
 _TAG_LOCKS_LOCK = threading.Lock()
 
@@ -603,11 +605,15 @@ def create_library_server(report_dir, output_dir, *, dashboard_url=None, pending
                 return
             try:
                 length = int(self.headers.get("Content-Length", "0"))
-                if not 0 < length <= MAX_REQUEST:
+                limit = MAX_STATE_REQUEST if route == "api/organization" else MAX_REQUEST
+                if not 0 < length <= limit:
                     raise ValueError("请求过大或为空")
                 payload = json.loads(self.rfile.read(length))
                 if not isinstance(payload, dict):
                     raise ValueError("请求内容必须是 JSON 对象")
+                if length > MAX_REQUEST and (payload.get("action", "state") != "state"
+                                             or payload.keys() - {"action", "ids", "state"}):
+                    raise ValueError("请求过大或为空")
                 if route == 'api/media/availability/recheck':
                     self.send_json(200, {'queued': missing_monitor.recheck_missing()})
                     return
