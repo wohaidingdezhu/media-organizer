@@ -64,10 +64,26 @@ const workspaceMediaActions = {
     if (saving || operating || handledTrash.has(item.path)) return;
     if (checked) selected.add(item.id);
     else selected.delete(item.id);
-    renderWorkspaceMedia();
-    updateSelection();
+    refreshWorkspaceSelection();
   },
 };
+function refreshWorkspaceSelection() {
+  if ($('risk').value === 'selected') {
+    render();
+    return;
+  }
+  renderWorkspaceMedia();
+  updateSelection();
+}
+function setPageSelection(checked) {
+  if (saving || operating) return;
+  for (const item of pageItems) {
+    if (handledTrash.has(item.path)) continue;
+    if (checked) selected.add(item.id);
+    else selected.delete(item.id);
+  }
+  refreshWorkspaceSelection();
+}
 let updateWorkspaceMedia;
 function renderWorkspaceMedia() {
   if (!updateWorkspaceMedia) updateWorkspaceMedia = mountWorkspaceMedia({table: $('rows'), wall: $('photo-wall')}, workspaceMediaActions);
@@ -164,7 +180,7 @@ $('batch-folder-save').onclick=async()=>{if(saving||operating||!folderPreview||!
 catch(err){clearFolderPreview();folderError(err.message+'；请取消后读取最新进度，再重新预览。');}finally{folderPending='';saving=false;render();}};
 $('batch-folder-cancel').onclick=()=>{if(saving||operating)return;$('batch-folder-dialog').close();clearFolderPreview();};
 $('batch-folder-dialog').addEventListener('cancel',event=>{if(saving)event.preventDefault();});
-$('select-all-current').onclick=()=>{const items=pageItems.filter(item=>!handledTrash.has(item.path)),all=items.every(item=>selected.has(item.id));for(const item of items){if(all)selected.delete(item.id);else selected.add(item.id);}render();};
+$('select-all-current').onclick=()=>setPageSelection(!$('select-page').checked);
 $('compare').onclick=()=>viewPictures(data.items.filter(item=>selected.has(item.id)));
 $('view-mode').onchange=()=>{if(saving)return;const changeKind=$('view-mode').value==='wall'&&$('kind').value!=='照片';if($('view-mode').value==='wall')$('kind').value='照片';page=0;if(changeKind)selected.clear();render();};
 function optionsFor(id,values,label){$(id).replaceChildren();const all=make('option','',label);all.value='';$(id).append(all);for(const value of [...new Set(values)].filter(Boolean).sort().slice(0,1000)){const option=make('option','',value);option.value=value;$(id).append(option);}}

@@ -1,3 +1,22 @@
+// Reports replace their rows on reload or edit. Index each snapshot lazily,
+// without retaining old arrays or caching a mutable selection.
+const managementIndexes = new WeakMap();
+function managementItemsFor(items, ids) {
+  if (!ids.size) return [];
+  let index = managementIndexes.get(items);
+  if (!index) {
+    index = new Map();
+    for (const item of items) index.set(item.id, item);
+    managementIndexes.set(items, index);
+  }
+  const result = [];
+  for (const id of ids) {
+    const item = index.get(id);
+    if (item) result.push(item);
+  }
+  return result;
+}
+
 // Report-only sorting shared by the file list and photo wall.
 function sortManagementItems(items, order) {
   const nameOrder = (a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'zh-CN', {numeric: true}) ||

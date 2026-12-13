@@ -438,6 +438,37 @@ class ReportServerTests(unittest.TestCase):
         self.assertIn(sample_path('/synthetic/photo.jpg').encode(), body)
         self.assertNotIn(sample_path('/synthetic/video.mp4').encode(), body)
 
+    def test_large_state_update_is_atomic_and_does_not_expand_other_request_limits(self):
+        report = self.report / "report.json"
+        data = json.loads(report.read_text())
+        data["files"] = [{**data["files"][i % 2],
+                          "path": sample_path(f"/synthetic/{i}/sample." + ("mp4" if i % 2 else "jpg")),
+                          "suggested_path": f"分类/{i}/sample." + ("mp4" if i % 2 else "jpg")}
+                         for i in range(1001)]
+        report.write_text(json.dumps(data))
+        server = self.server()
+        route = self.prefix + "api/organization"
+        origin = f"http://127.0.0.1:{server.server_port}"
+        ids = [item["id"] for item in json.loads(request(server, route)[1])["items"]]
+        payload = {"ids": ids[:1000], "state": "hold"}
+        self.assertGreater(len(json.dumps(payload)), viewer.MAX_REQUEST)
+        headers, body = request(server, route, "POST", payload, origin=origin)
+        self.assertIn("200 OK", headers, body[:128])
+        self.assertEqual(json.loads(body)["counts"]["hold"], 1000)
+        state = self.report / "organization-plan.json"
+        saved = state.read_bytes()
+        for path, invalid in [(route, {"ids": ids, "state": "pending"}),
+                              (route, {"ids": ids[:999] + ["f"*64], "state": "pending"}),
+                              (route, {**payload, "action": "folder-preview", "folder": "新目录"}),
+                              (self.prefix + "api/operations/preview", {"ids": ids[:1000], "mode": "trash"})]:
+            headers, body = request(server, path, "POST", invalid, origin=origin)
+            self.assertIn("400 Bad Request", headers)
+            if "state" not in invalid or "action" in invalid:
+                self.assertIn("请求过大", json.loads(body)["error"])
+            self.assertEqual(state.read_bytes(), saved)
+        reopened = self.server()
+        self.assertEqual(json.loads(request(reopened, self.prefix + "api/organization")[1])["counts"]["hold"], 1000)
+
     def test_organization_rejects_invalid_requests_and_preserves_damaged_state(self):
         server = self.server()
         items = json.loads(request(server, self.prefix + "api/organization")[1])["items"]

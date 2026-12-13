@@ -1,24 +1,26 @@
 // Saved scan statistics and manual candidates; neither action executes cleanup.
 let basketIds=new Set(),basketReady=false,basketLoading=false,basketError='',basketLimit=200,basketAction='',basketView;
-function updateBasketControls(){
+function updateBasketControls(chosen){
   if(!data)return;
-  const chosen=[];let trashed=0,bytes=0,selectable=false;
-  for(const item of data.items){
-    if(selected.has(item.id))chosen.push(item);
-    if(!basketIds.has(item.id))continue;
+  if(!chosen)chosen=managementItemsFor(data.items,selected);
+  let trashed=0,bytes=0,selectable=false;
+  for(const item of managementItemsFor(data.items,basketIds)){
     bytes+=item.bytes;
     if(handledTrash.has(item.path))trashed++;
     else if(mediaIds[item.path]===item.id)selectable=true;
   }
   const busy=saving||operating||basketLoading;
+  const additions=chosen.filter(item=>!basketIds.has(item.id)&&!handledTrash.has(item.path)).length;
+  const excess=basketIds.size+additions-basketLimit;
+  const capacity=excess>0?`加入所选将超出 ${excess} 项，请减少勾选或先移出部分候选。`:'';
   if(!basketView)basketView=mountBasketControls($('basket-controls'),{
-    add:()=>mutateBasket('add',data.items.filter(item=>selected.has(item.id)&&!basketIds.has(item.id)&&!handledTrash.has(item.path)).map(item=>item.id)),
+    add:()=>mutateBasket('add',managementItemsFor(data.items,selected).filter(item=>!basketIds.has(item.id)&&!handledTrash.has(item.path)).map(item=>item.id)),
     remove:()=>mutateBasket('remove',[...selected].filter(id=>basketIds.has(id))),
     clear:()=>mutateBasket('clear',[]),view:()=>showBasket(false),select:()=>showBasket(true),refresh:refreshBasket,
   });
   basketView({error:basketError,loading:basketLoading,action:basketAction,
-    summary:basketError||(!basketReady?'正在读取候选篮…':`${basketIds.size}/${basketLimit} 个候选 · ${fileSize(bytes)} 逻辑大小${trashed?' · '+trashed+' 项已有清理成功记录，可逐项移出':''}。候选记录仅属于本次扫描。`),
-    canAdd:basketReady&&!busy&&chosen.some(item=>!basketIds.has(item.id)&&!handledTrash.has(item.path)),
+    summary:basketError||(!basketReady?'正在读取候选篮…':`${basketIds.size}/${basketLimit} 个候选 · ${fileSize(bytes)} 逻辑大小${trashed?' · '+trashed+' 项已有清理成功记录，可逐项移出':''}。${capacity||'候选记录仅属于本次扫描。'}`),
+    canAdd:basketReady&&!busy&&additions>0&&excess<=0,
     canView:basketReady&&!saving&&!basketLoading,
     canSelect:basketReady&&!busy&&selectable,
     canRemove:basketReady&&!busy&&chosen.some(item=>basketIds.has(item.id)),
@@ -74,7 +76,7 @@ const renderStoragePanel = mountStoragePanel($('storage-section'), {
 function renderStorage() {
   renderStoragePanel({
     saving: saving || !data,
-    canAdd: basketReady && !basketLoading && !saving && !operating,
+    canAdd: basketReady && basketIds.size < basketLimit && !basketLoading && !saving && !operating,
     basket: basketIds,
     handled: handledTrash,
   });

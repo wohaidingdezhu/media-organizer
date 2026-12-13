@@ -26,6 +26,7 @@ assert.equal(requests.length,0);
     def test_batch_controls_only_appear_after_selection_and_video_or_busy_cannot_compare(self):
         self.node(r'''
 const html=fs.readFileSync(root+'/organization.html','utf8'),start=html.indexOf('function updateSelection()'),end=html.indexOf('function matchesRisk(',start);
+vm.runInContext(fs.readFileSync(root+'/management_browse.js','utf8'),scope);
 Object.assign(scope,{pageItems:[a,b],wallUsers:{update(){}},updateBasketControls(){}});vm.runInContext(html.slice(start,end),scope);
 scope.selected.clear();scope.updateSelection();assert($('trash-files').hidden);assert($('compare').hidden);assert($('clear').hidden);assert(!$('select-all-current').disabled);
 scope.selected.add(a.id);scope.updateSelection();assert(!$('trash-files').hidden);assert(!$('trash-files').disabled);assert($('trash-files').textContent.includes('1'));assert($('compare').disabled);
