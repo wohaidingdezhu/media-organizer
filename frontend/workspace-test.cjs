@@ -500,9 +500,14 @@ async function verifyExternalBatchConfirmation() {
   const node = id => get(document, id);
   const job = {id:'b'.repeat(24), mode:'copy', status:'external_running', total:1,
     items:[], planned_items:[{path:'/generated/other.mp4', target:'/copies/other.mp4', bytes:12}]};
+  const trashButton = () => document.querySelector('#photo-wall [data-trash-id]');
   async function openPreview() {
-    document.querySelector('#photo-wall [data-trash-id]').click();
-    ui.finish();
+    // The photo wall commits separately from the operation history and dialog.
+    await until(() => trashButton()?.disabled === false, 'photo preview action re-enabled');
+    const index = ui.previewRequests.length;
+    trashButton().click();
+    assert.equal(ui.previewRequests.length, index + 1, 'one fresh preview per enabled click');
+    ui.previewRequests[index].resolve();
     await until(() => node('execution').open && !dom.window.eval('saving'), 'React confirmation ready');
   }
   try {
@@ -515,6 +520,7 @@ async function verifyExternalBatchConfirmation() {
     await dom.window.eval('refreshOperations()');
     assert(node('execution-start').disabled && node('execution-confirm').disabled);
     assert(node('execution-error').textContent.includes('当前清单暂不能提交'));
+    await until(() => trashButton()?.disabled, 'external operation blocks new photo previews');
     assert(!node('execution-cancel').disabled);
     node('execution-cancel').click();
     assert(!node('execution').open);
