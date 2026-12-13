@@ -500,9 +500,14 @@ async function verifyExternalBatchConfirmation() {
   const node = id => get(document, id);
   const job = {id:'b'.repeat(24), mode:'copy', status:'external_running', total:1,
     items:[], planned_items:[{path:'/generated/other.mp4', target:'/copies/other.mp4', bytes:12}]};
+  const trashButton = () => document.querySelector('#photo-wall [data-trash-id]');
   async function openPreview() {
-    document.querySelector('#photo-wall [data-trash-id]').click();
-    ui.finish();
+    // The photo wall commits separately from the operation history and dialog.
+    await until(() => trashButton()?.disabled === false, 'photo preview action re-enabled');
+    const index = ui.previewRequests.length;
+    trashButton().click();
+    assert.equal(ui.previewRequests.length, index + 1, 'one fresh preview per enabled click');
+    ui.previewRequests[index].resolve();
     await until(() => node('execution').open && !dom.window.eval('saving'), 'React confirmation ready');
   }
   try {
@@ -515,6 +520,7 @@ async function verifyExternalBatchConfirmation() {
     await dom.window.eval('refreshOperations()');
     assert(node('execution-start').disabled && node('execution-confirm').disabled);
     assert(node('execution-error').textContent.includes('当前清单暂不能提交'));
+    await until(() => trashButton()?.disabled, 'external operation blocks new photo previews');
     assert(!node('execution-cancel').disabled);
     node('execution-cancel').click();
     assert(!node('execution').open);
@@ -1095,7 +1101,7 @@ async function verifyOperationRecovery() {
     assert.equal(dom.window.eval('visible.length'),0,'old owner filter restricts recovery list');
     recover.click();
     const skipped = Array.from({length:201}, (_, index) => ({path:'/generated/跳过-' + index + '.mp4', reason:'请核对磁盘状态'}));
-    const advice = {ids:items.slice(1,3).map(item => item.id), skipped, message:'已完成项保留。'};
+    const advice = {mode:job.mode, ids:items.slice(1,3).map(item => item.id), skipped, message:'已完成项保留。'};
     remainingRequests[1].resolve(advice);
     await until(() => !recover.disabled, 'recovery result returns');
     assert.equal(selectedIds(), JSON.stringify(advice.ids));
@@ -1114,9 +1120,19 @@ async function verifyOperationRecovery() {
     assert(result.textContent.includes('第 5/5 页'));
 
     const before = selectedIds();
+    change(dom.window,owner,'unassigned');
+    recover.click();
+    remainingRequests[2].resolve({...advice, ids:[]});
+    await until(() => !recover.disabled, 'empty recovery result returns');
+    assert.equal(selectedIds(), before, 'all skipped must keep existing picks');
+    assert.equal(dom.window.eval('visible.length'),0,'all skipped must preserve owner filter');
+    assert(result.textContent.includes('已保留当前勾选'));
+    assert(result.textContent.includes('第 1/5 页'));
+    assert.equal(result.querySelectorAll('p.path').length,50);
+
     recover.click();
     await refresh([]);
-    remainingRequests[2].resolve({...advice, ids:[items[10].id]});
+    remainingRequests[3].resolve({...advice, ids:[items[10].id]});
     await pause(20);
     assert.equal(selectedIds(), before, 'removed history response cannot replace selection');
     assert.equal(document.querySelectorAll('#operations .operation').length, 0);
@@ -1125,7 +1141,7 @@ async function verifyOperationRecovery() {
     recoveryButton().click();
     const other = {...job, id:'d'.repeat(24), status:'running'};
     await refresh([job, other]);
-    remainingRequests[3].resolve({...advice, ids:[items[11].id]});
+    remainingRequests[4].resolve({...advice, ids:[items[11].id]});
     await pause(20);
     assert.equal(selectedIds(), before, 'new active operation blocks stale recovery selection');
     assert.equal(calls.filter(call => call.path === 'api/operations/start').length, 0);

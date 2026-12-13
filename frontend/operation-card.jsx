@@ -10,7 +10,7 @@ export function OperationRecovery({state, actions}) {
     {state.recovering && <p>正在核对未处理文件，请稍候…</p>}
     {result?.error && <p className="warning">{result.error}</p>}
     {result?.advice && <>
-      <p>已勾选 {result.advice.ids.length} 项，跳过 {result.advice.skipped.length} 项。{result.advice.message}</p>
+      <p>{result.message}</p>
       {!!result.advice.skipped.length && <details>
         <summary>查看跳过原因</summary>
         {result.advice.skipped.slice(state.recoveryPage * 50, (state.recoveryPage + 1) * 50).map((item, index) =>
