@@ -95,7 +95,18 @@ let incomingUserPlan=location.hash.startsWith('#user-plan=')?location.hash.slice
 @@ISSUE_LIST@@
 const make=(tag,cls,text)=>{const el=document.createElement(tag);if(cls)el.className=cls;if(text!==undefined)el.textContent=text;return el;};
 const wallUsers=createWallUsers({host:$('wall-user-controls'),selectedPaths:()=>data?managementItemsFor(data.items,selected).map(item=>item.path):[],locked:()=>saving||operating,changed:reset=>{if(reset)page=0;render();}});
-const folderBrowser=createManagementFolderBrowser({host:$('folder-browser'),compact:location.pathname.endsWith('/photos.html')&&!incomingReview&&location.hash!=='#duplicates',items:()=>data?.items||[],locked:()=>saving,changed:()=>{selected.clear();page=0;for(const id of ['search','state','risk','folder','photo-month','source-folder'])$(id).value='';wallUsers.reset();render();},selectable:()=>operating?[]:visible.filter(item=>mediaIds[item.path]===item.id&&!handledTrash.has(item.path)),select:items=>{if(saving||operating)return;selected=new Set(items.map(item=>item.id));$('risk').value='selected';$('notice').textContent=`已勾选目录内 ${items.length} 项筛选结果；仅勾选媒体，不处理整个文件夹。请核对分类计划，再预览确认。`;render();},formatSize:fileSize});
+function folderCandidates(limit) {
+  const candidates=[];
+  if (operating) return candidates;
+  for (const item of visible) {
+    if (mediaIds[item.path]!==item.id || handledTrash.has(item.path)) continue;
+    candidates.push(item);
+    // One extra match disables the action. Never silently select a partial batch.
+    if (candidates.length>limit) break;
+  }
+  return candidates;
+}
+const folderBrowser=createManagementFolderBrowser({host:$('folder-browser'),compact:location.pathname.endsWith('/photos.html')&&!incomingReview&&location.hash!=='#duplicates',items:()=>data?.items||[],locked:()=>saving,changed:()=>{selected.clear();page=0;for(const id of ['search','state','risk','folder','photo-month','source-folder'])$(id).value='';wallUsers.reset();render();},selectable:folderCandidates,select:items=>{if(saving||operating)return;selected=new Set(items.map(item=>item.id));$('risk').value='selected';$('notice').textContent=`已勾选目录内 ${items.length} 项筛选结果；仅勾选媒体，不处理整个文件夹。请核对分类计划，再预览确认。`;render();},formatSize:fileSize});
 const folderOf=item=>{if(!item.selectable)return '需核对的分类位置';const pos=item.suggested_path.lastIndexOf('/');return pos>=0?item.suggested_path.slice(0,pos):'根目录';};
 function error(message){$('error').textContent=message||'';$('error').hidden=!message;}
 function editorError(message){$('editor-error').textContent=message||'';$('editor-error').hidden=!message;}
@@ -172,14 +183,16 @@ function render(){for(const id of [...filters,'refresh','retry','editor-target',
   const kind=$('kind').value, risk=$('risk').value, state=$('state').value;
   const month=$('photo-month').value, source=$('source-folder').value, folder=$('folder').value;
   folderBrowser.prepare(kind);
-  visible=data.items.filter(item=>
+  const scopedIds=risk==='selected'?selected:risk==='basket'?basketIds:null;
+  const sourceItems=scopedIds?managementItemsFor(data.items,scopedIds,{reportOrder:true}):data.items;
+  visible=sourceItems.filter(item=>
     (!wall||item.kind==='照片')&&(!kind||item.kind===kind)&&(!state||item.state===state)&&
     (!month||photos.get(item.id)?.month===month)&&(!source||item.source_folder===source)&&
     (!folder||folderOf(item)===folder)&&matchesRisk(item,risk)&&
     (risk==='selected'||folderBrowser.matches(item))&&wallUsers.matches([item.path])&&
     (!query||[item.name,item.path,item.suggested_path,item.original_suggested_path,item.reason,item.blocked_reason,wallUsers.label([item.path])]
       .some(value=>String(value||'').toLocaleLowerCase().includes(query))));
-  visible=sortManagementItems(visible,$('sort').value);
+  if ($('sort').value) visible=sortManagementItems(visible,$('sort').value);
   renderWorkspacePage();
   renderDuplicateGroups();renderStorage();folderBrowser.render();tryIncomingReview();
 }
