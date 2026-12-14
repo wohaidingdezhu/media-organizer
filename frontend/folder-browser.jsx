@@ -57,16 +57,32 @@ export function createManagementFolderBrowser({host, items, locked, changed, sel
   const locations = new Map();
   let location = {...startingLocation};
   let nodes, active, prepared = false;
+  let treeSource, treeMode, treeKind, treeSize;
+  let listing;
 
-  function prepare() {
-    nodes = managementFolderTree(items(), mode);
+  function prepare(kind = '') {
+    // The workspace replaces the report array whenever the plan changes.
+    // Text search, paging and task progress don't change folder membership.
+    const source = items();
+    if (source !== treeSource || source.length !== treeSize || mode !== treeMode || kind !== treeKind) {
+      nodes = managementFolderTree(kind ? source.filter(item => item.kind === kind) : source, mode);
+      treeSource = source;
+      treeSize = source.length;
+      treeMode = mode;
+      treeKind = kind;
+      listing = null;
+    }
     active = nodes.get(location.key) || nodes.get('');
     location.key = active.key;
     prepared = true;
   }
 
   function renderRows() {
-    const rows = managementFolderRows(nodes, active, mode, location.query, location.order);
+    const {query, order} = location;
+    if (!listing || listing.active !== active || listing.query !== query || listing.order !== order) {
+      listing = {active, query, order, rows: managementFolderRows(nodes, active, mode, query, order)};
+    }
+    const {rows} = listing;
     const pages = Math.max(1, Math.ceil(rows.length / pageSize));
     location.page = Math.min(location.page, pages - 1);
     const visible = rows.slice(location.page * pageSize, (location.page + 1) * pageSize);
@@ -128,6 +144,8 @@ export function createManagementFolderBrowser({host, items, locked, changed, sel
     reset() {
       location = {...startingLocation};
       locations.clear();
+      treeSource = null;
+      listing = null;
       prepared = false;
       active = null;
     },
