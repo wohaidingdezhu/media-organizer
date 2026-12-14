@@ -168,7 +168,20 @@ function updateSelection(){
   updateBasketControls(chosen);
 }
 function matchesRisk(item,risk){switch(risk){case 'basket':return basketIds.has(item.id);case 'selected':return selected.has(item.id);case 'copied':return handledCopy.has(item.path);case 'trashed':return handledTrash.has(item.path);case 'remaining':return !handledTrash.has(item.path)&&!handledCopy.has(item.path);case 'blocked':return !item.selectable;case 'duplicates':return !!item.duplicate_group;case 'hardlinks':return !!item.hardlink_to;case 'edited':return !!item.target_edited;default:return true;}}
-function render(){for(const id of [...filters,'refresh','retry','editor-target','editor-save','editor-cancel'])$(id).disabled=saving;for(const id of ['editor-target','editor-save','editor-cancel','destination','choose-destination','batch-folder-input','batch-folder-preview','batch-folder-cancel'])$(id).disabled=saving||operating;syncBrowseControls();if(!data)return;
+// Only a text edit can reuse the previous filtered and sorted list. All other
+// renders (including new reports, owner changes and task updates) rebuild it.
+let previousSearch=null;
+function matchesWorkspaceQuery(item,query){
+  const contains=value=>String(value||'').toLocaleLowerCase().includes(query);
+  return contains(item.name)||contains(item.path)||contains(item.suggested_path)||
+    contains(item.original_suggested_path)||contains(item.reason)||contains(item.blocked_reason)||
+    contains(wallUsers.label([item.path]));
+}
+function render(changedFilter){
+  for(const id of [...filters,'refresh','retry'])$(id).disabled=saving;
+  for(const id of ['editor-target','editor-save','editor-cancel','destination','choose-destination','batch-folder-input','batch-folder-preview','batch-folder-cancel'])$(id).disabled=saving||operating;
+  syncBrowseControls();
+  if(!data)return;
   if(handledTrash.size)for(const item of managementItemsFor(data.items,selected))if(handledTrash.has(item.path))selected.delete(item.id);
   for(const [id,key]of[['total','total'],['pending','pending'],['included','include'],['held','hold']])$(id).textContent=Number(data.counts[key]||0).toLocaleString('zh-CN');
   $('folder-count').textContent=data.folder_count;$('blocked').textContent=data.review.blocked;
@@ -183,16 +196,24 @@ function render(){for(const id of [...filters,'refresh','retry','editor-target',
   const kind=$('kind').value, risk=$('risk').value, state=$('state').value;
   const month=$('photo-month').value, source=$('source-folder').value, folder=$('folder').value;
   folderBrowser.prepare(kind);
-  const scopedIds=risk==='selected'?selected:risk==='basket'?basketIds:null;
-  const sourceItems=scopedIds?managementItemsFor(data.items,scopedIds,{reportOrder:true}):data.items;
-  visible=sourceItems.filter(item=>
-    (!wall||item.kind==='照片')&&(!kind||item.kind===kind)&&(!state||item.state===state)&&
-    (!month||photos.get(item.id)?.month===month)&&(!source||item.source_folder===source)&&
-    (!folder||folderOf(item)===folder)&&matchesRisk(item,risk)&&
-    (risk==='selected'||folderBrowser.matches(item))&&wallUsers.matches([item.path])&&
-    (!query||[item.name,item.path,item.suggested_path,item.original_suggested_path,item.reason,item.blocked_reason,wallUsers.label([item.path])]
-      .some(value=>String(value||'').toLocaleLowerCase().includes(query))));
-  if ($('sort').value) visible=sortManagementItems(visible,$('sort').value);
+  const order=$('sort').value;
+  const scope=[wall,kind,risk,state,month,source,folder,order];
+  const narrow=changedFilter==='search'&&previousSearch?.items===data.items&&
+    scope.every((value,index)=>value===previousSearch.scope[index])&&query.includes(previousSearch.query);
+  if(narrow){
+    visible=visible.filter(item=>matchesWorkspaceQuery(item,query));
+  }else{
+    const scopedIds=risk==='selected'?selected:risk==='basket'?basketIds:null;
+    const sourceItems=scopedIds?managementItemsFor(data.items,scopedIds,{reportOrder:true}):data.items;
+    visible=sourceItems.filter(item=>
+      (!wall||item.kind==='照片')&&(!kind||item.kind===kind)&&(!state||item.state===state)&&
+      (!month||photos.get(item.id)?.month===month)&&(!source||item.source_folder===source)&&
+      (!folder||folderOf(item)===folder)&&matchesRisk(item,risk)&&
+      (risk==='selected'||folderBrowser.matches(item))&&wallUsers.matches([item.path])&&
+      (!query||matchesWorkspaceQuery(item,query)));
+    if(order)visible=sortManagementItems(visible,order);
+  }
+  previousSearch=query?{items:data.items,scope,query}:null;
   renderWorkspacePage();
   renderDuplicateGroups();renderStorage();folderBrowser.render();tryIncomingReview();
 }
@@ -209,9 +230,19 @@ function renderWorkspacePage(){
 function buildFolders(){const current=$('folder').value,counts=new Map();for(const item of data.items){const name=folderOf(item);counts.set(name,(counts.get(name)||0)+1);}const folders=[...counts.keys()].sort((a,b)=>a.localeCompare(b,'zh-CN'));$('folder').replaceChildren();const all=make('option','','全部分类目录');all.value='';$('folder').append(all);for(const name of folders.slice(0,500)){const option=make('option','',`${name}（${counts.get(name)} 项）`);option.value=name;$('folder').append(option);}if(folders.slice(0,500).includes(current))$('folder').value=current;$('folder-note').textContent=folders.length>500?'目录筛选列出前 500 项，其他目录可在搜索框中输入路径查找。':'';}
 async function save(state){if(saving||operating||!selected.size)return;const ids=[...selected];saving=true;error();$('notice').textContent='正在保存核对进度…';render();try{data=await request({ids,state});if($('risk').value!=='selected')selected.clear();$('notice').textContent=`已将 ${ids.length} 项设为“${names[state]}”。`;}catch(err){error(err.message);$('notice').textContent='保存失败，勾选项仍保留。';}finally{saving=false;render();}}
 function openEditor(item){if(saving||operating)return;editingId=item.id;editorError();$('editor-source').textContent='原文件：'+item.path;$('editor-target').value=item.suggested_path;$('editor-original').textContent='扫描原建议：'+(item.original_suggested_path||'无');$('target-editor').showModal();$('editor-target').focus();}
-async function changeTarget(id,target){if(saving||operating)return;saving=true;error();editorError();render();try{data=await request({action:'target',id,target});selected.clear();buildFolders();$('notice').textContent=target===null?'已恢复扫描建议；位置有变化的文件需重新核对。':'分类位置已保存；位置有变化的文件需重新核对。';if($('target-editor').open)$('target-editor').close();editingId=null;}catch(err){if($('target-editor').open)editorError(err.message);else error(err.message);}finally{saving=false;render();}}
-async function load(){if(saving)return;saving=true;error();$('retry').hidden=true;render();try{data=await request();selected.clear();buildFolders();if(incomingUserPlan.length&&incomingUserPlan.length<=200&&incomingUserPlan.every(id=>/^[0-9a-f]{64}$/.test(id))){selected=new Set(managementItemsFor(data.items,new Set(incomingUserPlan)).map(item=>item.id));$('state').value='';$('risk').value='selected';$('notice').textContent='已展示本批用户名分类计划，请核对并纳入，再预览确认复制。';}incomingUserPlan=[];$('workspace').hidden=false;render();}catch(err){error('无法读取整理计划：'+err.message);$('retry').hidden=false;}finally{saving=false;$('loading').hidden=true;render();}}
-for(const id of filters)$(id).addEventListener(id==='search'?'input':'change',()=>{page=0;if(id==='kind'&&$('kind').value==='视频'){$('view-mode').value='list';$('photo-month').value='';}if(id==='risk'&&['copied','trashed','selected','basket'].includes($('risk').value))$('state').value='';if(id!=='sort'&&!(id==='risk'&&$('risk').value==='selected'))selected.clear();render();});
+async function changeTarget(id,target){if(saving||operating)return;saving=true;error();editorError();render();try{data=await request({action:'target',id,target});clearSelectionForScope();buildFolders();$('notice').textContent=target===null?'已恢复扫描建议；位置有变化的文件需重新核对。':'分类位置已保存；位置有变化的文件需重新核对。';if($('target-editor').open)$('target-editor').close();editingId=null;}catch(err){if($('target-editor').open)editorError(err.message);else error(err.message);}finally{saving=false;render();}}
+async function load(){if(saving)return;saving=true;error();$('retry').hidden=true;render();try{data=await request();clearSelectionForScope();buildFolders();if(incomingUserPlan.length&&incomingUserPlan.length<=200&&incomingUserPlan.every(id=>/^[0-9a-f]{64}$/.test(id))){selected=new Set(managementItemsFor(data.items,new Set(incomingUserPlan)).map(item=>item.id));$('state').value='';$('risk').value='selected';$('notice').textContent='已展示本批用户名分类计划，请核对并纳入，再预览确认复制。';}incomingUserPlan=[];$('workspace').hidden=false;render();}catch(err){error('无法读取整理计划：'+err.message);$('retry').hidden=false;}finally{saving=false;$('loading').hidden=true;render();}}
+for(const id of filters)$(id).addEventListener(id==='search'?'input':'change',()=>{
+  page=0;
+  if(id==='kind'&&$('kind').value==='视频'){
+    $('view-mode').value='list';
+    $('photo-month').value='';
+  }
+  const risk=$('risk').value;
+  if(id==='risk'&&['copied','trashed','selected','basket'].includes(risk))$('state').value='';
+  if(id!=='sort'&&!(id==='risk'&&risk==='selected'))clearSelectionForScope();
+  render(id);
+});
 $('select-page').onchange=()=>setPageSelection($('select-page').checked);
 $('clear').onclick=()=>{selected.clear();refreshWorkspaceSelection();};
 $('include').onclick=()=>save('include');$('hold').onclick=()=>save('hold');$('pending-action').onclick=()=>save('pending');

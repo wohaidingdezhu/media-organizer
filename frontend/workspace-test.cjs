@@ -846,14 +846,34 @@ async function verifyBrowseSelectionScope() {
     node('next').click();node('previous').click();
     assert.equal(dom.window.eval('JSON.stringify([...selected])'), before);
     assert(node('selection').textContent.includes('本页 50 项（可跨页选择）'));
+    change(dom.window, node('risk'), 'selected');
     change(dom.window, node('view-mode'), 'wall');
     assert.equal(dom.window.eval('selected.size'), 0, 'mixed to photo scope cannot retain hidden videos');
+    assert.equal(node('risk').value,'');
+    assert.equal(dom.window.eval('visible.length'),200,'photo wall must not stay in an empty selection');
     dom.window.eval('selected=new Set(data.items.filter(item=>item.kind==="照片").map(item=>item.id));render()');
     before = dom.window.eval('JSON.stringify([...selected])');
     change(dom.window, node('view-mode'), 'list');change(dom.window, node('view-mode'), 'wall');
     assert.equal(dom.window.eval('JSON.stringify([...selected])'), before);
     change(dom.window, node('search'), '样例-1');
     assert.equal(dom.window.eval('selected.size'), 0, 'changing the actual filter still clears selection');
+    dom.window.eval('selected=new Set([visible[0].id])');
+    change(dom.window,node('risk'),'selected');
+    change(dom.window,node('sort'),'name');
+    assert.equal(dom.window.eval('selected.size'),1);
+    assert.equal(dom.window.eval('visible.length'),1);
+    change(dom.window,node('search'),'样例-199');
+    assert.equal(node('risk').value,'');
+    assert(node('notice').textContent.includes('退出“只看当前勾选”'));
+    assert.equal(dom.window.eval('visible[0].name'),'样例-199.jpg');
+    assert.equal(dom.window.eval('selected.size'),0);
+    assert(node('trash-files').disabled);
+    node('select-all-current').click();
+    change(dom.window,node('risk'),'selected');
+    await node('refresh').onclick();
+    assert.equal(node('risk').value,'','refresh must leave the cleared selection scope');
+    assert.equal(dom.window.eval('selected.size'),0);
+    assert.equal(dom.window.eval('visible.length'),1);
     assert.equal(calls.filter(call => call.path === 'api/operations/start').length, 0);
     assert.deepEqual(errors, []);
   } finally {
@@ -940,10 +960,10 @@ async function verifyFolderTreeReuse() {
   const run = script => dom.window.eval(script);
   try {
     await until(() => document.querySelector('#rows input')?.disabled === false,'folder workspace ready');
-    let reads=0;
+    let reads=0, namesRead=0;
     const source=Array.from({length:5000},(_,i)=>({
       ...items[i%items.length],id:identifier(i+1),kind:i%2?'视频':'照片',
-      name:'样例-'+i,path:'/generated/'+i,suggested_path:'分类/待核对/'+i,
+      get name(){namesRead++;return '样例-'+i;},path:'/generated/'+i,suggested_path:'分类/待核对/'+i,
       get source_folder(){reads++;return i%2?'G:\\样例\\影片':'/generated/照片';},
     }));
     dom.window.generated=source;
@@ -952,9 +972,24 @@ async function verifyFolderTreeReuse() {
     assert(summary().includes('照片 2500 · 视频 2500'));
     reads=0;
     change(dom.window,node('search'),'样例-499');
+    assert.equal(run('visible.length'),11);
+    namesRead=0;
     change(dom.window,node('search'),'样例-4999');
     assert.equal(run('visible.length'),1);
+    assert(namesRead<100,'narrower search read '+namesRead+' names instead of the previous matches');
     assert.equal(reads,0,'search rebuilt unchanged folder tree');
+    change(dom.window,node('search'),'样例-499');
+    assert.equal(run('visible.length'),11,'backspace restores prior matches');
+    change(dom.window,node('search'),'样例-5000');
+    assert.equal(run('visible.length'),0);
+    change(dom.window,node('search'),'样例-20');
+    assert.equal(run('visible.length'),111,'replacing a zero-result query searches the whole scope');
+    change(dom.window,node('sort'),'name');
+    change(dom.window,node('search'),'样例-201');
+    assert.equal(run('visible[0].name'),'样例-201','refining a search keeps natural sort order');
+    run('data.items=generated.slice();data.items[0]={...generated[0],name:"样例-2010-new"};render()');
+    change(dom.window,node('search'),'样例-2010');
+    assert.equal(run('visible.length'),2,'same-size report replacement must include new matches');
     change(dom.window,node('search'),'');
     change(dom.window,node('kind'),'视频');
     assert(summary().includes('照片 0 · 视频 2500'));

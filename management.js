@@ -182,7 +182,22 @@ $('batch-folder-cancel').onclick=()=>{if(saving||operating)return;$('batch-folde
 $('batch-folder-dialog').addEventListener('cancel',event=>{if(saving)event.preventDefault();});
 $('select-all-current').onclick=()=>setPageSelection(!$('select-page').checked);
 $('compare').onclick=()=>viewPictures(data.items.filter(item=>selected.has(item.id)));
-$('view-mode').onchange=()=>{if(saving)return;const changeKind=$('view-mode').value==='wall'&&$('kind').value!=='照片';if($('view-mode').value==='wall')$('kind').value='照片';page=0;if(changeKind)selected.clear();render();};
+function clearSelectionForScope(){
+  selected.clear();
+  if($('risk').value==='selected'){
+    $('risk').value='';
+    $('notice').textContent='筛选范围已改变，已清空勾选并退出“只看当前勾选”。';
+  }
+}
+$('view-mode').onchange=()=>{
+  if(saving)return;
+  if($('view-mode').value==='wall'&&$('kind').value!=='照片'){
+    $('kind').value='照片';
+    clearSelectionForScope();
+  }
+  page=0;
+  render();
+};
 function optionsFor(id,values,label){$(id).replaceChildren();const all=make('option','',label);all.value='';$(id).append(all);for(const value of [...new Set(values)].filter(Boolean).sort().slice(0,1000)){const option=make('option','',value);option.value=value;$(id).append(option);}}
 async function api(route,body){const response=await fetch(route,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});const result=await response.json();if(!response.ok)throw new Error(result.error||'请求失败');return result;}
 async function checkDisks(){try{const result=await api('api/roots');$('disk-status').replaceChildren();for(const root of result.roots)$('disk-status').append(make('p','',`${root.status==='available'?'来源可访问':'来源不可访问（磁盘未连接、文件夹移走或权限问题）'}：${root.path}`));}catch(err){$('disk-status').textContent=err.message;}}
