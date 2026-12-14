@@ -144,7 +144,7 @@ export function createManagementFolderBrowser({host, items, locked, changed, sel
     reset() {
       location = {...startingLocation};
       locations.clear();
-      treeSource = null;
+      // Reset navigation only. prepare() validates the report, mode and kind.
       listing = null;
       prepared = false;
       active = null;

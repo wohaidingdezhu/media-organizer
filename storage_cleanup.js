@@ -48,7 +48,11 @@ function resetListFilters(){wallUsers.reset();folderBrowser.reset();for(const id
 function showBasket(selectAll){
   if(saving||basketLoading||!basketReady||!data||(selectAll&&operating))return;
   resetListFilters();$('risk').value='basket';
-  if(selectAll){selected=new Set(data.items.filter(item=>basketIds.has(item.id)&&!handledTrash.has(item.path)&&mediaIds[item.path]===item.id).map(item=>item.id));$('notice').textContent=`已勾选候选篮中 ${selected.size} 个可预览文件，仍须核对并重新预览确认；跳过已清理或缺少操作信息的项。`;}
+  if(selectAll){
+    const candidates=managementItemsFor(data.items,basketIds,{reportOrder:true});
+    selected=new Set(candidates.filter(item=>!handledTrash.has(item.path)&&mediaIds[item.path]===item.id).map(item=>item.id));
+    $('notice').textContent=`已勾选候选篮中 ${selected.size} 个可预览文件，仍须核对并重新预览确认；跳过已清理或缺少操作信息的项。`;
+  }
   render();$('selection').scrollIntoView({block:'start'});
 }
 

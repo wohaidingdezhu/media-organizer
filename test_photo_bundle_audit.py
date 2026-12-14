@@ -119,6 +119,8 @@ const items=[{id:'jpg',name:'IMG.JPG',kind:'照片',path:'/generated/IMG.JPG',st
 const audit={photo_ids:['jpg','raw'],items:[{id:'jpg',path:items[0].path,label:'照片',bytes:12,plan:{state:'include',target:'用户/样例/照片/IMG.JPG'}},{id:'raw',path:items[1].path,label:'RAW',bytes:45,plan:{state:'pending',target:'照片/RAW/IMG.dng'}},{id:'mov',path:items[2].path,label:'配对视频候选',bytes:9,plan:{state:'hold',target:'视频/IMG.mov'}},{path:'/generated/IMG.xmp',label:'XMP',bytes:3,plan:null}],counts:{'照片':1,'RAW':1,'配对视频候选':1,'XMP':1,'AAE':0},skipped:[{path:'/generated/IMG.jpeg',reason:'同名照片有多项候选'}],message:'同名视频仅为候选，不能证明是 Live Photo。',identity_missing:1};
 let apiCalls=[],planReads=0;
 const scope={$,make:(tag,cls,text)=>new Element(tag,text||''),data:{items},selected:new Set(['mov']),mediaIds:Object.fromEntries(items.map(item=>[item.path,item.id])),handledTrash:new Set(),saving:false,operating:false,bundleReviewInfo:null,bundleReviewAnchor:null,bundleReviewRevision:0,names:{include:'已纳入',pending:'待核对',hold:'暂缓'},fileSize:n=>String(n),filters:['state','kind','risk'],wallUsers:{reset(){}},page:4,buildFolders(){},render(){scope.syncBundleReviewControls();},api:async route=>{apiCalls.push(route);return audit;},request:async()=>{planReads++;return {items};}};
+const browse=require(require('path').join(require('path').dirname(process.argv[1]),'management_browse.js'));
+scope.managementItemsFor=browse.managementItemsFor;
 vm.createContext(scope);const source=fs.readFileSync(process.argv[1],'utf8');vm.runInContext(source.slice(0,source.indexOf('function photoPreviewSource(')),scope);
 """
 
@@ -140,6 +142,26 @@ vm.createContext(scope);const source=fs.readFileSync(process.argv[1],'utf8');vm.
     def test_cancel_during_latest_plan_read_keeps_existing_selection_and_writes_nothing(self):
         self.node(self.ui_fixture() + r"""
 (async()=>{await scope.openBundleReview(items[0]);let resolve;scope.request=()=>new Promise(done=>resolve=done);const selection=$('bundle-review-select').onclick();$('bundle-review-close').onclick();resolve({items});await selection;if([...scope.selected].join(',')!=='mov'||scope.saving)throw Error('cancel changed selection or left busy');if(items[0].state!=='include'||items[1].state!=='pending')throw Error('plan changed');})().catch(e=>{console.error(e);process.exitCode=1;});
+""")
+
+    def test_incomplete_or_ambiguous_plan_keeps_prior_report_and_allows_retry(self):
+        self.node(self.ui_fixture() + r"""
+(async()=>{
+  const original=scope.data;
+  await scope.openBundleReview(items[0]);
+  for(const replacement of [[items[0]],[items[0],items[1],items[1]]]){
+    scope.request=async()=>({items:replacement});
+    await $('bundle-review-select').onclick();
+    if(scope.data!==original||[...scope.selected].join()!=='mov'||scope.page!==4)
+      throw Error('an invalid group replaced the report behind the current selection');
+    if(scope.saving||$('bundle-review-error').hidden||$('bundle-review-select').disabled)
+      throw Error('failed selection did not allow a fresh plan read');
+  }
+  scope.request=async()=>({items:[items[1],items[0],items[2]]});
+  await $('bundle-review-select').onclick();
+  if([...scope.selected].join()!=='raw,jpg'||$('bundle-review-dialog').open)
+    throw Error('retry did not apply the new report in scan order');
+})().catch(e=>{console.error(e);process.exitCode=1;});
 """)
 
     def test_plan_read_failure_or_new_operation_keeps_selection_and_recovers_controls(self):

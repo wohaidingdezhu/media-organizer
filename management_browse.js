@@ -6,7 +6,10 @@ function managementItemsFor(items, ids, {reportOrder = false} = {}) {
   let index = managementIndexes.get(items);
   if (!index) {
     index = new Map();
-    for (const [position, item] of items.entries()) index.set(item.id, {item, position});
+    for (const [position, item] of items.entries()) {
+      // A repeated ID cannot safely identify one report row.
+      index.set(item.id, index.has(item.id) ? null : {item, position});
+    }
     managementIndexes.set(items, index);
   }
   const result = [];
@@ -46,7 +49,7 @@ function photoBrowseSequence(visible, start) {
 }
 
 if (typeof module !== 'undefined' && module.exports)
-  module.exports = {sortManagementItems, photoBrowseSequence};
+  module.exports = {managementItemsFor, sortManagementItems, photoBrowseSequence};
 
 // Folder keys keep full ancestry, case and Unicode; equal leaf names never merge.
 function managementFolderParts(item, mode) {
