@@ -209,6 +209,7 @@ assert(requests.every(call=>call.route==='api/operations/preview'));
     def test_direct_entry_waits_for_media_then_previews_once_and_rejects_missing_files(self):
         self.node(r'''
 (async()=>{
+ vm.runInContext(fs.readFileSync(root+'/management_browse.js','utf8'),scope);
  const html=fs.readFileSync(root+'/organization.html','utf8'),start=html.indexOf('function tryIncomingReview()'),end=html.indexOf('function setupSimpleWorkspace()',start);
  Object.assign(scope,{incomingReview:['','#delete',a.id],mediaLoaded:false});
  scope.incomingReview=['','delete',a.id];vm.runInContext(html.slice(start,end),scope);
@@ -216,6 +217,19 @@ assert(requests.every(call=>call.route==='api/operations/preview'));
  scope.mediaLoaded=true;scope.tryIncomingReview();await new Promise(resolve=>setImmediate(resolve));assert.equal(requests.length,1);assert.equal(scope.incomingReview,null);
  scope.tryIncomingReview();assert.equal(requests.length,1);
  scope.incomingReview=['','delete','c'.repeat(64)];scope.tryIncomingReview();assert.equal(requests.length,1);assert(!$('error').hidden);
+ const rows=Array.from({length:50000},(_,i)=>({id:i.toString(16).padStart(64,'0')}));
+ let reads=0;
+ scope.data.items=new Proxy(rows,{get(target,key){if(typeof key==='string'&&/^\d+$/.test(key))reads++;return target[key];}});
+ const ids=rows.slice(-200).reverse().map(item=>item.id);
+ const previews=[];
+ scope.previewOperation=(mode,bundle,photo,quick,files)=>previews.push([...files]);
+ const review=values=>{scope.incomingReview=['','delete',values.join(',')];scope.tryIncomingReview();};
+ review([...ids,rows[0].id]);assert.equal(reads,0,'reject oversized requests before any lookup');
+ review(ids);assert.deepEqual(previews,[ids]);assert(reads<=rows.length,'one report pass for all 200 files');
+ reads=0;
+ review([ids[0],ids[0]]);review([ids[0],'f'.repeat(64)]);
+ assert.equal(previews.length,1,'invalid batch must never open a partial preview');
+ assert.equal(reads,0,'use the existing report index');
 })().catch(e=>{console.error(e);process.exitCode=1;});
 ''')
 
