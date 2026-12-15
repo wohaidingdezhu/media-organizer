@@ -1,26 +1,34 @@
 // Reports replace their rows on reload or edit. Index each snapshot lazily,
 // without retaining old arrays or caching a mutable selection.
 const managementIndexes = new WeakMap();
-function managementItemsFor(items, ids) {
+function managementItemsFor(items, ids, {reportOrder = false} = {}) {
   if (!ids.size) return [];
   let index = managementIndexes.get(items);
   if (!index) {
     index = new Map();
-    for (const item of items) index.set(item.id, item);
+    for (const [position, item] of items.entries()) {
+      // A repeated ID cannot safely identify one report row.
+      index.set(item.id, index.has(item.id) ? null : {item, position});
+    }
     managementIndexes.set(items, index);
   }
   const result = [];
   for (const id of ids) {
-    const item = index.get(id);
-    if (item) result.push(item);
+    const entry = index.get(id);
+    if (entry) result.push(reportOrder ? entry : entry.item);
   }
-  return result;
+  // Display in scan order even after reverse or cross-page selection.
+  // Operations and comparisons still follow the caller's ID order.
+  return reportOrder ? result.sort((a,b)=>a.position-b.position).map(entry=>entry.item) : result;
 }
+
+const compareManagementNames = new Intl.Collator('zh-CN', {numeric: true}).compare;
 
 // Report-only sorting shared by the file list and photo wall.
 function sortManagementItems(items, order) {
-  const nameOrder = (a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'zh-CN', {numeric: true}) ||
-    String(a.path || '').localeCompare(String(b.path || ''), 'zh-CN', {numeric: true});
+  if (!order) return [...items];
+  const nameOrder = (a, b) => compareManagementNames(a.name || '', b.name || '') ||
+    compareManagementNames(a.path || '', b.path || '');
   const bytes = item => Number.isSafeInteger(item.bytes) && item.bytes >= 0 ? item.bytes : 0;
   const time = item => typeof item.mtime === 'number' && Number.isFinite(item.mtime) ? item.mtime : null;
   return [...items].sort((a, b) => {
@@ -41,7 +49,7 @@ function photoBrowseSequence(visible, start) {
 }
 
 if (typeof module !== 'undefined' && module.exports)
-  module.exports = {sortManagementItems, photoBrowseSequence};
+  module.exports = {managementItemsFor, sortManagementItems, photoBrowseSequence};
 
 // Folder keys keep full ancestry, case and Unicode; equal leaf names never merge.
 function managementFolderParts(item, mode) {
@@ -61,7 +69,7 @@ function managementFolderTree(items, mode) {
       parent.count++;parent.bytes+=Number.isSafeInteger(item.bytes)&&item.bytes>=0?item.bytes:0;parent.photos+=item.kind==='照片';parent.videos+=item.kind==='视频';if(depth===parts.length)parent.direct++;
     }
   }
-  for(const node of nodes.values())node.children.sort((a,b)=>nodes.get(a).name.localeCompare(nodes.get(b).name,'zh-CN',{numeric:true}));
+  for(const node of nodes.values())node.children.sort((a,b)=>compareManagementNames(nodes.get(a).name,nodes.get(b).name));
   return nodes;
 }
 function managementFolderContains(item, node, mode, descendants=true) {
@@ -72,7 +80,7 @@ function managementFolderRows(nodes, active, mode, query='', order='name') {
   const needle=query.trim().normalize('NFC').toLocaleLowerCase('zh-CN');let rows;
   if(needle)rows=[...nodes.values()].filter(node=>node.key&&node.key!==active.key&&node.parts.length>=active.parts.length&&active.parts.every((part,index)=>part===node.parts[index])&&node.path.normalize('NFC').toLocaleLowerCase('zh-CN').includes(needle));
   else {let children=active.children;while(mode==='source'&&!active.key&&children.length===1&&!nodes.get(children[0]).direct&&nodes.get(children[0]).children.length===1)children=nodes.get(children[0]).children;rows=children.map(key=>nodes.get(key));}
-  const byName=(a,b)=>a.name.localeCompare(b.name,'zh-CN',{numeric:true})||a.path.localeCompare(b.path,'zh-CN',{numeric:true})||(a.key<b.key?-1:a.key>b.key?1:0);
+  const byName=(a,b)=>compareManagementNames(a.name,b.name)||compareManagementNames(a.path,b.path)||(a.key<b.key?-1:a.key>b.key?1:0);
   return rows.sort((a,b)=>(order==='size'?b.bytes-a.bytes:order==='count'?b.count-a.count:0)||byName(a,b));
 }
 if(typeof module!=='undefined'&&module.exports)Object.assign(module.exports,{managementFolderParts,managementFolderTree,managementFolderContains,managementFolderRows});
@@ -87,7 +95,7 @@ function organizedResultView(items, {key='',kind='',query='',order='name',descen
   const rows=typed.filter(item=>managementFolderContains(item,active,'result',!!needle||descendants)&&
     (!needle||(item.target+' '+item.name).normalize('NFC').toLocaleLowerCase('zh-CN').includes(needle)));
   const size=item=>Number.isSafeInteger(item.bytes)&&item.bytes>=0?item.bytes:0;
-  const compare=(a,b)=>a.localeCompare(b,'zh-CN',{numeric:true})||(a<b?-1:a>b?1:0);
+  const compare=(a,b)=>compareManagementNames(a,b)||(a<b?-1:a>b?1:0);
   rows.sort((a,b)=>(order==='size'?size(b)-size(a):0)||compare(a.name||'',b.name||'')||compare(a.target,b.target));
   folders.sort((a,b)=>(order==='size'?b.bytes-a.bytes:0)||compare(a.name,b.name)||compare(a.path,b.path));
   const ancestors=[];for(let node=active;node;node=tree.get(node.parent))ancestors.unshift(node);

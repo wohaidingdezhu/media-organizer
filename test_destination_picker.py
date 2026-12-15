@@ -6,7 +6,8 @@ import test_direct_cleanup
 
 SETUP = r'''
 const html=fs.readFileSync(root+'/organization.html','utf8');
-const start=html.indexOf('function render(){'),end=html.indexOf('function buildFolders()',start);
+const start=html.indexOf('function render('),end=html.indexOf('function buildFolders()',start);
+assert(start>=0 && end>start,'workspace render function missing');
 scope.filters=[];scope.syncBrowseControls=()=>{};scope.data=null;
 vm.runInContext(html.slice(start,end),scope);
 vm.runInContext(management.slice(management.indexOf("$('choose-destination').onclick"),management.indexOf('let executionPage=')),scope);

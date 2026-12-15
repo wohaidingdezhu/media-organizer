@@ -86,7 +86,7 @@ export function createManagementFolderBrowser({host, items, locked, changed, sel
     const pages = Math.max(1, Math.ceil(rows.length / pageSize));
     location.page = Math.min(location.page, pages - 1);
     const visible = rows.slice(location.page * pageSize, (location.page + 1) * pageSize);
-    flushSync(() => root.render(<FolderBrowser active={active} busy={locked()} candidateCount={selectable().length}
+    flushSync(() => root.render(<FolderBrowser active={active} busy={locked()} candidateCount={selectable(selectionLimit).length}
       compact={compact} location={{...location}} mode={mode} rows={visible} total={rows.length} pages={pages}
       page={location.page} searching={Boolean(location.query.trim())} actions={actions} formatSize={formatSize} />));
   }
@@ -126,7 +126,7 @@ export function createManagementFolderBrowser({host, items, locked, changed, sel
     },
     pick() {
       if (locked()) return;
-      const candidates = selectable();
+      const candidates = selectable(selectionLimit);
       if (candidates.length > 0 && candidates.length <= selectionLimit) select(candidates);
     },
   };
@@ -144,7 +144,7 @@ export function createManagementFolderBrowser({host, items, locked, changed, sel
     reset() {
       location = {...startingLocation};
       locations.clear();
-      treeSource = null;
+      // Reset navigation only. prepare() validates the report, mode and kind.
       listing = null;
       prepared = false;
       active = null;

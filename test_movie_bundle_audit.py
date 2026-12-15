@@ -155,6 +155,33 @@ Object.assign(audit,{media_kind:'视频',media_ids:['jpg','raw'],title:'样例�
 (async()=>{await scope.openBundleReview(items[0]);scope.api=async()=>{throw Error('unavailable');};await $('bundle-review-select').onclick();if([...scope.selected].join(',')!=='mov'||scope.saving||$('bundle-review-error').hidden)throw Error('failed recheck lost selection');scope.api=async()=>audit;await scope.openBundleReview(items[0]);let resolve;scope.api=()=>new Promise(done=>resolve=done);const selection=$('bundle-review-select').onclick();$('bundle-review-close').onclick();resolve(audit);await selection;if([...scope.selected].join(',')!=='mov'||scope.saving||scope.bundleReviewInfo||planReads)throw Error('cancelled recheck selected media');})().catch(e=>{console.error(e);process.exitCode=1;});
 """)
 
+    def test_closing_slow_group_check_unlocks_immediately_and_late_result_cannot_unlock_retry(self):
+        self.node(self.movie_ui() + r"""
+(async()=>{
+  const button=$('bundle-review-select'),close=$('bundle-review-close');
+  await scope.openBundleReview(items[0]);
+  let finishOld,finishNew;
+  scope.api=()=>new Promise(done=>finishOld=done);
+  const first=button.onclick();
+  close.onclick();
+  if(scope.saving)throw Error('closing a slow group check kept the workspace locked');
+  scope.api=async()=>audit;
+  await scope.openBundleReview(items[1]);
+  scope.request=()=>new Promise(done=>finishNew=done);
+  const second=button.onclick();
+  await Promise.resolve();
+  finishOld(audit);
+  await first;
+  if(!scope.saving||!button.disabled||!button.textContent.includes('核对中'))
+    throw Error('late video check released the retry lock');
+  close.onclick();
+  if(scope.saving)throw Error('closing a slow plan read kept the workspace locked');
+  finishNew({items});
+  await second;
+  if([...scope.selected].join()!=='mov'||scope.page!==4)throw Error('late plan replaced selection');
+})().catch(e=>{console.error(e);process.exitCode=1;});
+""")
+
     def test_snapshot_cleaned_video_missing_mapping_busy_or_over_limit_disable_group_selection(self):
         self.node(self.movie_ui() + r"""
 (async()=>{await scope.openBundleReview(items[0]);for(const mode of ['snapshot','trashed','busy','unknown','large']){audit.restored_snapshot=mode==='snapshot';scope.handledTrash=new Set(mode==='trashed'?[items[0].path]:[]);scope.operating=mode==='busy';if(mode==='unknown')delete scope.mediaIds[items[1].path];if(mode==='large'){audit.media_ids=Array.from({length:201},(_,n)=>String(n));scope.data.items=audit.media_ids.map(id=>({id,kind:'视频',path:id}));scope.mediaIds=Object.fromEntries(audit.media_ids.map(id=>[id,id]));}scope.syncBundleReviewControls();if(!$('bundle-review-select').disabled)throw Error('unsafe selection '+mode);}})().catch(e=>{console.error(e);process.exitCode=1;});
