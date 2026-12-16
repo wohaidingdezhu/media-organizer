@@ -954,9 +954,16 @@ async function verifyWorkspaceSelectionScale() {
     assert.equal(run('pictureSequence[0].id'),identifier(2));
     assert.equal(run('pictureSequence[1].id'),identifier(201));
     node('picture-viewer').close();
-    run('bundleReviewInfo={photo_ids:[...selected]};syncBundleReviewControls()');
+    const originalFetch=dom.window.fetch;
+    dom.window.fetch=async path=>({ok:true,json:async()=>({
+      photo_ids:[identifier(201),identifier(2)],counts:{照片:2},items:[large[200],large[1]],skipped:[],
+    })});
+    // 候选篮第 1 项已有清理记录，核对从仍可用的第 2 项发起。
+    await run('openBundleReview(visible[1])');
     assert(!node('bundle-review-select').disabled);
-    run('bundleReviewInfo=null;basketIds.clear();handledTrash.clear()');
+    node('bundle-review-close').click();
+    dom.window.fetch=originalFetch;
+    run('basketIds.clear();handledTrash.clear()');
     assert(reads<1000,'basket, folder, compare and bundle actions read '+reads+' report rows');
     dom.window.eval('data.items=data.items.slice(0,1001).map(item=>({...item,bytes:1}));selected=new Set(data.items.map(item=>item.id));updateSelection()');
     assert(node('selection').textContent.includes('1001 B'),'new report must invalidate old sizes');
@@ -968,6 +975,62 @@ async function verifyWorkspaceSelectionScale() {
     assert.deepEqual(errors, []);
   } finally {
     dom.window.close();
+  }
+}
+
+async function verifyBundleReviewFlow() {
+  for (const video of [false,true]) {
+    const kind=video?'视频':'照片';
+    const source=items.slice(0,3).map(item=>({...item,kind}));
+    const {dom,calls,errors}=fixture(video?organize:photos,video?'organize.html':'photos.html',[],source);
+    const {window}=dom;
+    const node=id=>get(window.document,id);
+    const read=code=>window.eval(code);
+    const selector=(video?'#rows':'#photo-wall')+' button[aria-label^="'+(video?'影片整组核对':'配套文件核对')+' "]';
+    const route=(video?'api/movie-bundles/':'api/photo-bundles/')+source[0].id;
+    const originalFetch=window.fetch;
+    let attempts=0;
+    window.fetch=async(path,options)=>{
+      if(path!==route)return originalFetch(path,options);
+      attempts++;
+      if(attempts===1)return {ok:false,json:async()=>({error:'模拟暂时离线'})};
+      const members=attempts===2?[source[1].id]:[source[1].id,source[0].id];
+      return {ok:true,json:async()=>({
+        ...(video?{media_kind:kind,media_ids:members,group_key:'film',grouping_revision:'v1',title:'样例影片'}
+          :{photo_ids:members}),
+        counts:{[kind]:2},message:'只读核对',skipped:[],items:source.slice(0,2).map(item=>({...item,label:kind})),
+      })};
+    };
+    try {
+      await until(()=>window.document.querySelector(selector)&&!read('saving||operating'),'bundle action ready');
+      read('selected=new Set([data.items[2].id]);updateSelection()');
+      window.document.querySelector(selector).click();
+      await until(()=>node('bundle-review-retry')?.hidden===false,'retry available after a read failure');
+      assert(node('bundle-review-error').textContent.includes('离线'));
+      node('bundle-review-retry').click();
+      await until(()=>node('bundle-review-reason')?.textContent.includes('不一致'),'wrong group explained');
+      assert(node('bundle-review-select').disabled);
+      node('bundle-review-select').click();
+      assert.equal(read('[...selected].join()'),source[2].id);
+      assert(!node('bundle-review-retry').hidden,'a mismatched group can be reloaded without leaving the dialog');
+      node('bundle-review-retry').click();
+      assert(node('bundle-review-dialog').open);
+      await until(()=>node('bundle-review-select')?.disabled===false,'valid group can be selected');
+      assert(!node('bundle-review-reason'));
+      assert.equal(read('[...selected].join()'),source[2].id,'retry must not commit a new selection');
+      assert(node('bundle-review-title').textContent.includes(video?'影片整组核对':'照片配套文件核对'));
+      node('bundle-review-select').click();
+      await until(()=>!node('bundle-review-dialog').open&&!read('saving'),'selection committed');
+      assert.equal(read('[...selected].join()'),source.slice(0,2).map(item=>item.id).join());
+      assert.equal(node('kind').value,kind);
+      assert.equal(node('risk').value,'selected');
+      assert.equal(node('view-mode').value,video?'list':'wall');
+      assert.equal(read('page'),0);
+      assert(node('notice').textContent.includes('替换'));
+      assert.equal(attempts,video?4:3,'only movies need an edition recheck');
+      assert(!calls.some(call=>call.path.startsWith('api/operations/')||call.path==='api/organization'&&call.payload));
+      assert.deepEqual(errors,[]);
+    } finally {window.close();}
   }
 }
 
@@ -1359,7 +1422,7 @@ async function verifyOperationRecovery() {
   }
 }
 
-(async () => { await verifyDuplicates(); await verifyCancelledDuplicateReview(); await verifyWorkspace(); await verifyOperationProgress(); await verifyOperationRecovery(); await verifyBatchFolderReviewContext(); await verifyBatchFolderPendingControls(); await verifyPhotoViewerFallback(); await verifyPhotoViewerActions(); await verifySharedOriginalOpen(); await verifySharedVideoOpen(); await verifyBrowseSelectionScope(); await verifyWorkspaceBatchLimits(); await verifyWorkspaceSelectionScale(); await verifyFolderTreeReuse(); await verifyBasketControls(); await verifyWallUserControls(); await verifyLargeConfirmation(); await verifyExternalBatchConfirmation(); await verifyCancellablePreviewWait(); await verifyPendingSubmission(); await verifyResultNavigation(); await verifyOrganizedCopyCards(); })().catch(error => {
+(async () => { await verifyDuplicates(); await verifyCancelledDuplicateReview(); await verifyWorkspace(); await verifyOperationProgress(); await verifyOperationRecovery(); await verifyBatchFolderReviewContext(); await verifyBatchFolderPendingControls(); await verifyPhotoViewerFallback(); await verifyPhotoViewerActions(); await verifySharedOriginalOpen(); await verifySharedVideoOpen(); await verifyBrowseSelectionScope(); await verifyWorkspaceBatchLimits(); await verifyWorkspaceSelectionScale(); await verifyFolderTreeReuse(); await verifyBundleReviewFlow(); await verifyBasketControls(); await verifyWallUserControls(); await verifyLargeConfirmation(); await verifyExternalBatchConfirmation(); await verifyCancellablePreviewWait(); await verifyPendingSubmission(); await verifyResultNavigation(); await verifyOrganizedCopyCards(); })().catch(error => {
   console.error(error);
   process.exitCode = 1;
 });

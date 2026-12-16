@@ -27,10 +27,25 @@
 | --- | --- | --- |
 | 启动页 `dashboard.html` | 扫描目录选择、扫描进度与记录、长期资料库卡片和目录、备份与恢复 | 导航与历史、扫描提交与选项、自动更新设置 |
 | 媒体中心 `center.html` | 媒体卡片、详情、相册与目录卡片、标签、重复与相似核对、共用弹窗 | 筛选和导航控件、合集表单、目录设置、批次入口 |
-| 整理与照片 `organize.html`、`photos.html` | 表格、照片墙、目录、检查清单、精确分组、空间统计、操作记录卡片（进度、筛选分页、安全停止与未处理项核对）、照片大图与并排对比、候选篮与用户名工具栏、操作确认清单与提交控件、整理结果目录、路径与媒体卡片 | 主筛选与批量操作工具栏、分类目录和配套核对表单、整理设置 |
+| 整理与照片 `organize.html`、`photos.html` | 表格、照片墙、目录、检查清单、精确分组、空间统计、操作记录卡片（进度、筛选分页、安全停止与未处理项核对）、照片大图与并排对比、照片和影片整组核对、候选篮与用户名工具栏、操作确认清单与提交控件、整理结果目录、路径与媒体卡片 | 主筛选与批量操作工具栏、分类目录表单、整理设置 |
 | 用户分类 `users.html` | 用户管理、归属、批量分类预览和确认 | — |
 | 扫描报告 `report.html` | 可离线使用的分类建议、通过本机服务使用的共享弹窗 | 旧报告的聚焦、相似候选分页、行内操作入口 |
 | 影片海报墙 `library.html` | 通过本机服务使用的共享弹窗、用户名工具栏 | 海报墙、搜索和筛选、影片详情与分组编辑 |
+
+### 从“勾选本组”学习一次完整的界面交互
+
+1. 从 [媒体卡片](frontend/workspace-media.jsx) 的 `actions.bundle(item)` 进入 [页面适配代码](management.js) 的 `openBundleReview`。首次打开时挂载弹窗，后续复用。页面持有跨页勾选、当前清单和文件操作状态。
+2. 读 [控制器](frontend/bundle-review-controller.js) 的 `open`、`select`、`dismiss`。每次打开会创建独立的核对对象。关闭后即使上次请求才返回，也不能改动新弹窗的勾选或解除新请求的等待状态。
+3. 看 [React 组件](frontend/bundle-review.jsx) 如何把等待、失败、重试和不可勾选的原因显示出来。界面用 `audit.items` 展示媒体和附件，用 `photo_ids` 或 `media_ids` 确定可勾选的媒体。整组核对只改变选择，不能代替后续的文件操作预览和确认。
+4. 回到 `checkMembers` 和 `applyBundleSelection`。勾选前要重新读取计划，影片还要重新核对版本与分段。读取期间其他窗口可能调整计划，只有全部媒体仍与展示的路径、文件标识和当前操作记录一致，页面才会替换整批勾选。
+
+**动手验证**　修改 JSX 后运行 `npm run build:ui`。用项目虚拟环境执行下面的命令，先读两个核对测试，再看 [完整页面测试](frontend/workspace-test.cjs) 的 `verifyBundleReviewFlow`。
+
+```sh
+python -m unittest test_photo_bundle_audit test_movie_bundle_audit test_library_server.ReportServerTests.test_react_workspaces_keep_duplicate_and_cleanup_workflows
+```
+
+尝试在 `test_wrong_anchor_or_undisclosed_member_cannot_replace_selection` 的模拟响应中增加一种异常，例如将照片组的媒体类型改为视频。预期按钮禁用、显示原因、原勾选保留，且不会请求写入。
 
 ## 每次功能改动的验证
 

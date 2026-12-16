@@ -79,7 +79,7 @@
 </form></dialog>
 <dialog id="batch-folder-dialog" aria-labelledby="batch-folder-title"><h2 id="batch-folder-title">批量调整分类目录</h2><p>只修改勾选文件的分类建议，保留当前建议文件名。位置变化的项回到待核对；其他项保持原状态。原件不变，不会立即复制或移动。</p><label for="batch-folder-input">分类相对目录（例如 照片/旅行 或 视频/待观看）</label><input id="batch-folder-input" maxlength="4096" autocomplete="off" spellcheck="false"><p>用 / 分隔层级，不能填写磁盘绝对路径。重名或文件与目录冲突会拒绝整批保存。整组复制影片时，请将同组所有分段调整到同一目录。</p><button id="batch-folder-preview">预览分类调整</button><p id="batch-folder-summary" role="status"></p><ul id="batch-folder-items" class="execution-items"></ul><p id="batch-folder-error" class="error" role="alert" hidden></p><div class="actions"><button id="batch-folder-cancel">取消</button><button id="batch-folder-save" disabled>确认保存计划</button></div></dialog>
 <dialog id="picture-viewer" aria-labelledby="picture-title"></dialog>
-<dialog id="bundle-review-dialog" aria-labelledby="bundle-review-title"><h2 id="bundle-review-title">照片配套文件核对</h2><p id="bundle-review-summary" role="status"></p><p id="bundle-review-message"></p><ul id="bundle-review-items" class="execution-items"></ul><p id="bundle-review-error" class="error" role="alert" hidden></p><p>“勾选本组媒体”会替换当前勾选，仅选择明确配对的照片或当前影片版本的全部视频，便于批量调整分类目录或归属用户名。不会纳入计划、复制、移动或清理文件；复制仍须另行预览确认。</p><div class="actions"><button id="bundle-review-close">关闭</button><button id="bundle-review-retry" hidden>重新读取配套清单</button><button id="bundle-review-select" disabled>勾选本组媒体</button></div></dialog>
+<dialog id="bundle-review-dialog" aria-labelledby="bundle-review-title"></dialog>
 <dialog id="execution" aria-labelledby="execution-title"><h2 id="execution-title">确认文件操作</h2><p id="execution-summary" class="execution-summary"></p><p id="execution-help">只处理确认清单中的文件，其他文件保持原位置。</p><ul id="execution-items" class="execution-items"></ul><div id="execution-controls"></div></dialog>
 <script>
 @@MANAGEMENT_BROWSE@@
@@ -88,7 +88,6 @@ const $=id=>document.getElementById(id), names={pending:'待核对',include:'已
 const filters=['search','kind','state','risk','folder','photo-month','source-folder','sort'];
 let data=null,page=0,visible=[],pageItems=[],selected=new Set(),saving=false,editingId=null,mediaIds={},mediaAvailable=false,mediaLoaded=false,photos=new Map(),executionPreview=null,operationTimer=null,operating=true,monitorRevision=0,monitorFailures=0,handledTrash=new Set(),handledCopy=new Set();
 let pictureSequence=[],pictureIndex=0,pictureCompare=false,pictureCopies=false,folderPreview=null,folderIds=[];
-let bundleReviewInfo=null,bundleReviewAnchor=null,bundleReviewRevision=0;
 let incomingReview=/^#(delete|compare)=([0-9a-f,]+)$/.exec(location.hash);
 if(incomingReview&&window.parent!==window)document.body.classList.add('embedded-review');
 let incomingUserPlan=location.hash.startsWith('#user-plan=')?location.hash.slice(11).split(','):[];

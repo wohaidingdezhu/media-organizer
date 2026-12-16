@@ -31,7 +31,7 @@ scope.mountDashboardFolders=host=>mountTestView(host,tag=>new E(tag),DashboardFo
 scope.mountDashboardScanStatus=(banner,panel)=>mountTestScanStatus(banner,panel,tag=>new E(tag),node=>nodes.set(node.id,node));
 vm.createContext(scope);
 const management=fs.readFileSync(root+'/management.js','utf8');
-vm.runInContext(management.slice(0,management.indexOf('function bundleReviewIds')),scope);
+vm.runInContext(management.slice(0,management.indexOf('function openBundleReview')),scope);
 vm.runInContext(management.slice(management.indexOf('let executionPage='),management.indexOf("$('copy-files').onclick")),scope);
 function trashButton(item){
  const host=new E(),state={copies:false,compare:false,index:0,total:1,error:'',busy:scope.saving||scope.operating,

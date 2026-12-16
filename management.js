@@ -11,95 +11,39 @@ async function previewTrashItem(item){
   const result=await previewOperation('trash',false,false,false,[item.id]);
   if(result?.error&&session===pictureSession&&!$('execution').open&&$('picture-viewer').open)setPictureError(result.error);
 }
-let pendingBundleSelection=null;
-function bundleReviewIds(info=bundleReviewInfo){return info?.media_ids||info?.photo_ids||[];}
-function bundleReviewKind(info=bundleReviewInfo){return info?.media_kind||'照片';}
-function selectableBundleMedia(report){
-  if(!bundleReviewInfo||!Array.isArray(report?.items)||bundleReviewInfo.restored_snapshot)return [];
-  const members=bundleReviewIds();
-  if(!members.length||members.length>200)return [];
-  const ids=new Set(members);
-  if(ids.size!==members.length)return [];
-  const items=managementItemsFor(report.items,ids,{reportOrder:true});
-  return items.length===ids.size&&items.every(item=>item.kind===bundleReviewKind()&&
-    mediaIds[item.path]===item.id&&!handledTrash.has(item.path))?items:[];
+
+// 页面只提供数据和回写入口。弹窗组件与请求状态都在 frontend/bundle-review* 中。
+let bundleReview;
+function openBundleReview(item){
+  if(!bundleReview){
+    bundleReview=mountBundleReview($('bundle-review-dialog'),{
+      snapshot:()=>({report:data,mediaIds,handledTrash,saving,operating}),
+      lookup:managementItemsFor,
+      readAudit:route=>api(route),
+      readPlan:()=>request(),
+      setBusy(value){saving=value;render();},
+      apply:applyBundleSelection,
+      formatSize:fileSize,
+      names,
+    });
+  }
+  return bundleReview.open(item);
 }
-function syncBundleReviewControls(){
-  const button=$('bundle-review-select');
-  button.disabled=saving||operating||!selectableBundleMedia(data).length;
-  const video=bundleReviewKind()==='视频';
-  button.textContent=pendingBundleSelection!==null?'核对中…':bundleReviewInfo?
-    `勾选本组${video?'视频':'照片'}（${bundleReviewIds().length} ${video?'项':'张'}）`:'勾选本组媒体';
+
+function applyBundleSelection(report,items,kind){
+  data=report;
+  selected=new Set(items.map(item=>item.id));
+  buildFolders();
+  // 清掉旧筛选，避免勾选成功后仍看不到跨目录的组员。
+  for(const id of filters)$(id).value='';
+  wallUsers.reset();
+  $('kind').value=kind;
+  $('risk').value='selected';
+  if(kind==='视频')$('view-mode').value='list';
+  page=0;
+  $('notice').textContent=`已勾选本组 ${items.length} 项${kind}，替换之前的勾选。请核对归属与分类目录，再纳入计划。附属文件须另行整组预览确认。`;
 }
-function currentBundleReview(revision){
-  return revision===bundleReviewRevision&&$('bundle-review-dialog').open;
-}
-// Closing a read-only check releases its lock. A late response cannot release
-// a subsequent check's lock or replace the selection in another dialog.
-function finishBundleSelection(revision){
-  if(pendingBundleSelection!==revision)return;
-  pendingBundleSelection=null;
-  saving=false;
-  render();
-  syncBundleReviewControls();
-}
-async function openBundleReview(item){
-  const revision=++bundleReviewRevision;bundleReviewInfo=null;bundleReviewAnchor=item;
-  $('bundle-review-title').textContent=(item.kind==='视频'?'影片整组核对':'照片配套文件核对')+' · '+item.name;$('bundle-review-summary').textContent='正在读取扫描记录和分类计划…';$('bundle-review-message').textContent='';$('bundle-review-items').replaceChildren();$('bundle-review-error').hidden=true;$('bundle-review-retry').hidden=true;syncBundleReviewControls();
-  if(!$('bundle-review-dialog').open)$('bundle-review-dialog').showModal();
-  try{
-    const result=await api((item.kind==='视频'?'api/movie-bundles/':'api/photo-bundles/')+item.id);if(!currentBundleReview(revision))return;bundleReviewInfo=result;
-    if(result.media_kind==='视频')$('bundle-review-title').textContent='影片整组核对 · '+result.title+(result.edition?' · '+result.edition:'');
-    $('bundle-review-summary').textContent=Object.entries(result.counts).map(([label,count])=>label+' '+count).join(' · ')+` · 未明确关联 ${result.skipped.length} 项`;$('bundle-review-message').textContent=result.message;
-    if(result.media_kind==='视频')$('bundle-review-items').append(make('li','muted','整组复制时，字幕、封面和剧照沿用本组视频的分类目录，保留原名与 extrafanart 子目录；下列附件分类计划仅用于独立处理，不会因整组复制而修改。'));
-    if(result.restored_snapshot)$('bundle-review-items').append(make('li','warning','这是恢复的历史快照，只能核对记录；重新扫描后才能勾选并操作原文件。'));
-    if(result.identity_missing)$('bundle-review-items').append(make('li','warning',`${result.identity_missing} 项缺少扫描身份记录；整组复制前需要重新扫描。`));
-    if(result.missing?.length)$('bundle-review-items').append(make('li','muted','未发现：'+result.missing.join('、')+'。这些附件为可选资料，缺少不表示影片损坏。'));
-    if(item.kind==='照片'&&result.items.length===1&&!result.skipped.length)$('bundle-review-items').append(make('li','muted','本次扫描未发现配套文件；只表示清单中没有记录，不代表照片损坏。'));
-    for(const file of result.items){const row=make('li');row.append(make('strong','',file.label+' · '+fileSize(file.bytes)),make('div','path',file.path));if(file.plan){row.append(make('p','minor','分类计划：'+(names[file.plan.state]||file.plan.state)),make('div','path',file.plan.target||'暂无分类建议'));if(file.plan.blocked_reason)row.append(make('p','warning',file.plan.blocked_reason));}else row.append(make('p','minor','附属文件：整组复制时沿用本组媒体的目录，保留原名。'));$('bundle-review-items').append(row);}
-    for(const file of result.skipped){const row=make('li','warning');row.append(make('strong','','未自动关联：'+file.reason),make('div','path',file.path));$('bundle-review-items').append(row);}
-    syncBundleReviewControls();
-  if(typeof syncExecutionControls==='function')syncExecutionControls();
-  for(const id of ['quick-choose','quick-preview','quick-destination','quick-save-settings','quick-all-batches','quick-correct'])$(id).disabled=saving||operating;
-  }catch(err){if(!currentBundleReview(revision))return;$('bundle-review-summary').textContent='配套清单未读取，请重试。';$('bundle-review-error').textContent=err.message;$('bundle-review-error').hidden=false;$('bundle-review-retry').hidden=false;}
-}
-$('bundle-review-close').onclick=()=>$('bundle-review-dialog').close();
-$('bundle-review-dialog').addEventListener('close',()=>{
-  if($('bundle-review-dialog').open)return;
-  const revision=bundleReviewRevision++;
-  bundleReviewInfo=null;
-  bundleReviewAnchor=null;
-  finishBundleSelection(revision);
-  syncBundleReviewControls();
-});
-$('bundle-review-retry').onclick=()=>bundleReviewAnchor?openBundleReview(bundleReviewAnchor):undefined;
-$('bundle-review-select').onclick=async()=>{
-  if(saving||operating||!$('bundle-review-dialog').open||!selectableBundleMedia(data).length)return;
-  const info=bundleReviewInfo,revision=bundleReviewRevision;
-  pendingBundleSelection=revision;
-  saving=true;
-  $('bundle-review-error').hidden=true;
-  syncBundleReviewControls();
-  render();
-  try{
-    if(info.media_kind==='视频'){
-      const current=await api('api/movie-bundles/'+bundleReviewAnchor.id);
-      if(!currentBundleReview(revision))return;
-      if(current.restored_snapshot||current.grouping_revision!==info.grouping_revision||
-        current.group_key!==info.group_key||JSON.stringify(bundleReviewIds(current))!==JSON.stringify(bundleReviewIds(info))){
-        throw new Error('影片分组已变化，请关闭后重新核对本组。');
-      }
-    }
-    const latest=await request();
-    if(!currentBundleReview(revision))return;
-    if(operating)throw new Error('有文件操作正在执行，请完成后再勾选。');
-    const items=selectableBundleMedia(latest);
-    if(!items.length)throw new Error('最新清单中无法核对本组全部媒体，已保留原清单和勾选。请重新核对或扫描。');
-    data=latest;
-    selected=new Set(items.map(item=>item.id));buildFolders();for(const id of filters)$(id).value='';wallUsers.reset();$('kind').value=bundleReviewKind(info);$('risk').value='selected';if(info.media_kind==='视频')$('view-mode').value='list';page=0;$('bundle-review-dialog').close();$('notice').textContent=`已勾选本组 ${bundleReviewIds(info).length} 项${info.media_kind==='视频'?'视频':'照片'}，替换之前的勾选。请核对归属与分类目录，再纳入计划；附属文件须另行整组预览确认。`;
-  }catch(err){if(currentBundleReview(revision)){$('bundle-review-error').textContent=err.message;$('bundle-review-error').hidden=false;}}
-  finally{finishBundleSelection(revision);}
-};
+
 function photoPreviewSource(id){const preview=photos.get(id)?.preview;return /^previews\/[A-Za-z0-9_-]+\.png$/.test(preview||'')?preview:'';}
 const workspaceMediaActions = {
   formatSize: bytes => fileSize(bytes),
@@ -205,7 +149,7 @@ function syncBrowseFilterSummary(){
 }
 function syncBrowseControls(){
   syncBrowseFilterSummary();
-  syncBundleReviewControls();
+  bundleReview?.refresh();
   if(typeof syncExecutionControls==='function')syncExecutionControls();
   for(const id of ['quick-choose','quick-preview','quick-destination','quick-save-settings','quick-all-batches','quick-correct'])$(id).disabled=saving||operating;
   if(typeof syncOrganizedCards==='function')syncOrganizedCards();
