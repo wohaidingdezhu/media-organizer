@@ -1379,6 +1379,7 @@ async function verifyBatchFolderReviewContext() {
     dom.window.eval('selected=new Set(data.items.slice(0,200).map(item=>item.id));render()');
     change(dom.window,document.querySelector('[aria-label="按用户名筛选"]'),'unassigned');
     assert.equal(dom.window.eval('visible.length'),0);
+    assert.equal(node('batch-folder').textContent,'批量调整分类目录');
     node('batch-folder').click();
     assert(node('batch-folder-dialog').open);
     change(dom.window,node('batch-folder-input'),'照片/重新核对');

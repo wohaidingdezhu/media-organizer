@@ -11,6 +11,7 @@ import unittest
 from unittest import mock
 from urllib.parse import urlsplit
 
+from desktop_smoke import check_workspace_assets
 import file_operations
 import library_server
 from media_actions import MediaActions, file_signature, media_id
@@ -225,10 +226,7 @@ class ManagementUpgradeTests(unittest.TestCase):
         server, prefix = self.server()
         headers, body = request(server, prefix+'photos.html')
         self.assertIn('200', headers)
-        self.assertNotIn(b'@@MANAGEMENT', body)
-        self.assertIn(b'function sortManagementItems', body)
-        self.assertIn(b'mountWorkspaceControls', body)
-        self.assertIn(b'mountBatchFolder', body)
+        check_workspace_assets(body)
         script = body.decode('utf-8').split('<script>', 1)[1].split('</script>', 1)[0]
         self.node("new(require('vm').Script)(JSON.parse(require('fs').readFileSync(0,'utf8')));", script)
 
