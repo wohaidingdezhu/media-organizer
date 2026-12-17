@@ -63,10 +63,10 @@ function fixture(html, route, initialJobs = [], sourceItems = items) {
           case 'api/media':
             return reply({available: true, ids_by_path: Object.fromEntries(sourceItems.map(item => [item.path, item.id]))});
           case 'api/organization':
-            if(delayFolders && ['folder-preview','folder-apply'].includes(payload?.action))return new Promise((resolve,reject)=>folderRequests.push({payload,resolve:value=>resolve(reply(value)),reject}));
+            if(delayFolders && ['folder-preview','folder-apply'].includes(payload?.action))return new Promise((resolve,reject)=>folderRequests.push({payload,signal:options.signal,resolve:value=>resolve(reply(value)),reject}));
             if(payload?.action==='folder-preview')return reply({folder:payload.folder,revision:'r',
               changed_count:payload.ids.length,reset_count:payload.ids.length,
-              items:sourceItems.filter(item=>payload.ids.includes(item.id)).map(item=>({path:item.path,before:item.suggested_path,after:payload.folder+'/'+item.name,changed:true}))});
+              items:sourceItems.filter(item=>payload.ids.includes(item.id)).map(item=>({id:item.id,path:item.path,before:item.suggested_path,after:payload.folder+'/'+item.name,changed:true}))});
             return reply({items:sourceItems, counts: {total: sourceItems.length, pending: sourceItems.length, include: 0, hold: 0}, folder_count: 1, review: {blocked: 0}});
           case 'api/photos':
             return reply({items: sourceItems.filter(item => item.kind === '照片').map(item => ({...item, month: '2026/11', preview: 'previews/sample.png'}))});
@@ -894,6 +894,18 @@ async function verifyWorkspaceSelectionScale() {
     dom.window.eval('workspaceMediaActions.select(data.items[104],true)');
     assert(reads<1000,'one checkbox traversed the whole report: '+reads);
     assert(node('selection').textContent.includes('已勾选 105 项'));
+    // 不在“只看勾选”范围时，目录预览也不应触发五万行重新筛选。
+    dom.window.eval('render()');
+    reads=0;
+    const fetchForScale=dom.window.fetch;
+    dom.window.fetch=async()=>({ok:false,json:async()=>({error:'模拟超时'})});
+    node('batch-folder').click();
+    change(dom.window,node('batch-folder-input'),'目标/新目录');
+    node('batch-folder-preview').click();
+    await until(()=>node('batch-folder-error').textContent.includes('模拟超时'),'preview can be retried');
+    node('batch-folder-cancel').click();
+    dom.window.fetch=fetchForScale;
+    assert.equal(reads,0,'batch folder preview must use the existing index');
     dom.window.eval('visible=generated;page=0;renderWorkspacePage()');
     reads=0;
     node('next').click();
@@ -945,7 +957,7 @@ async function verifyWorkspaceSelectionScale() {
     assert.equal(run('[...selected][0]'),identifier(2),'skip trashed items and retain scan order');
     node('batch-folder').click();
     assert(node('batch-folder-dialog').open);
-    assert.equal(run('folderIds.length'),200);
+    assert(node('batch-folder-summary').textContent.includes('200 项'));
     node('batch-folder-cancel').click();
     assert.equal(run('selected.size'),200);
     run('selected=new Set([visible[200].id,visible[1].id]);updateSelection()');
@@ -1292,6 +1304,12 @@ async function verifyBatchFolderReviewContext() {
     change(dom.window,node('batch-folder-input'),'照片/重新核对');
     node('batch-folder-preview').click();
     await until(()=>!node('batch-folder-save').disabled,'200-file directory preview ready');
+    change(dom.window,node('batch-folder-input'),'照片/新目录');
+    assert(node('batch-folder-save').disabled && !node('batch-folder-items').children.length);
+    node('batch-folder-save').click();
+    assert(!calls.some(call=>call.payload?.action==='folder-apply'));
+    node('batch-folder-preview').click();
+    await until(()=>!node('batch-folder-save').disabled,'edited directory preview ready');
     node('batch-folder-save').click();
     await until(()=>!node('batch-folder-dialog').open,'directory plan saved');
     assert.equal(dom.window.eval('selected.size'),200);
@@ -1305,35 +1323,74 @@ async function verifyBatchFolderReviewContext() {
 
 
 async function verifyBatchFolderPendingControls() {
-  const source=items.map((item,index)=>({...item,kind:index%2?'视频':'照片'}));
+  const source=items.map((item,index)=>({...item,kind:index%2?'视频':'照片',
+    suggested_path:index ? item.suggested_path : item.name}));
   const ui=fixture(organize,'organize.html',[],source);
   const {dom,calls,errors,folderRequests}=ui,{document}=dom.window;
   const node=id=>get(document,id);
-  const locked=()=>['input','preview','save','cancel'].forEach(suffix=>assert(node('batch-folder-'+suffix).disabled, suffix+' must wait'));
+  const locked=()=>['input','preview','save'].forEach(suffix=>assert(node('batch-folder-'+suffix).disabled, suffix+' must wait'));
   try {
     await until(()=>dom.window.eval('!!data&&!saving&&!operating'),'mixed media ready');
+    dom.window.eval('selected=new Set([data.items[0].id]);render()');
+    node('batch-folder').click();
+    assert.equal(node('batch-folder-input').value,'');
+    assert(node('batch-folder-preview').disabled, 'the root label is not a valid prefilled folder');
+    node('batch-folder-cancel').click();
     dom.window.eval('selected=new Set(data.items.slice(0,200).map(item=>item.id));render()');
     node('batch-folder').click();change(dom.window,node('batch-folder-input'),'核对/混合媒体');
     ui.deferFolders();node('batch-folder-preview').click();locked();
     assert(node('batch-folder-preview').textContent.includes('正在核对'));
-    node('batch-folder-preview').click();node('batch-folder-cancel').click();
+    node('batch-folder-preview').click();
     assert.equal(folderRequests.length,1);assert(node('batch-folder-dialog').open);
-    const escape=new dom.window.Event('cancel',{cancelable:true});node('batch-folder-dialog').dispatchEvent(escape);assert(escape.defaultPrevented);
+    assert.equal(node('batch-folder-cancel').textContent,'停止等待');
+    node('batch-folder-cancel').click();
+    const stopped=folderRequests.shift();
+    assert(stopped.signal.aborted);
+    assert(!dom.window.eval('saving') && node('batch-folder-dialog').open);
+    assert.equal(node('batch-folder-input').value,'核对/混合媒体');
+    assert.equal(dom.window.eval('selected.size'),200);
+    node('batch-folder-preview').click();
+    const escape=new dom.window.Event('cancel',{cancelable:true});
+    node('batch-folder-dialog').dispatchEvent(escape);assert(escape.defaultPrevented);
+    const escaped=folderRequests.shift();
+    assert(escaped.signal.aborted && !node('batch-folder-preview').disabled);
+    node('batch-folder-preview').click();
+    // 模拟网络层不理会取消，旧请求的成功与失败都不能改变新请求。
+    stopped.resolve({items:[],changed_count:1});escaped.reject(Error('旧请求'));
+    await pause(0);locked();
+    assert(!node('batch-folder-error').textContent);
+    assert(node('batch-folder-summary').textContent.includes('正在核对'));
     folderRequests[0].reject(Error('核对暂时失败'));
     await until(()=>!node('batch-folder-preview').disabled,'preview failure unlocks controls');
     assert(!node('batch-folder-input').disabled&&!node('batch-folder-cancel').disabled);
     assert.equal(dom.window.eval('selected.size'),200);assert(node('batch-folder-save').disabled);
     assert.equal(node('batch-folder-input').value,'核对/混合媒体');
     node('batch-folder-preview').click();
-    folderRequests[1].resolve({folder:'核对/混合媒体',revision:'r',changed_count:200,reset_count:200,items:source.slice(0,200).map(item=>({path:item.path,before:item.suggested_path,after:'核对/混合媒体/'+item.name,changed:true}))});
+    folderRequests[1].resolve({folder:'核对/混合媒体',revision:'r',changed_count:200,reset_count:200,items:source.slice(0,200).map(item=>({id:item.id,path:item.path,before:item.suggested_path,after:'核对/混合媒体/'+item.name,changed:true}))});
     await until(()=>!node('batch-folder-save').disabled,'explicit retry ready');node('batch-folder-save').click();locked();
     assert(node('batch-folder-save').textContent.includes('正在保存'));
+    assert(node('batch-folder-cancel').disabled);
+    const saveEscape=new dom.window.Event('cancel',{cancelable:true});
+    node('batch-folder-dialog').dispatchEvent(saveEscape);assert(saveEscape.defaultPrevented);
     node('batch-folder-save').click();node('batch-folder-cancel').click();assert.equal(folderRequests.length,3);
     folderRequests[2].reject(Error('计划已变化'));
     await until(()=>!node('batch-folder-cancel').disabled,'save failure unlocks controls');
     assert(node('batch-folder-save').disabled);assert.equal(dom.window.eval('selected.size'),200);
     assert(node('batch-folder-error').textContent.includes('计划已变化'));
+    node('batch-folder-preview').click();
+    dom.window.eval('handledTrash.add(data.items[0].path);render()');
+    folderRequests[3].resolve({folder:'核对/混合媒体',revision:'r2',changed_count:200,reset_count:200,
+      items:source.slice(0,200).map(item=>({...item,before:item.suggested_path,after:'核对/混合媒体/'+item.name,changed:true}))});
+    await until(()=>node('batch-folder-cancel').textContent==='取消','late response after selection changed');
+    assert(node('batch-folder-error').textContent.includes('文件已变化'));
+    assert(folderRequests[3].signal.aborted);
+    await pause(0);
+    assert(node('batch-folder-save').disabled);
+    node('batch-folder-save').click();
+    assert.equal(folderRequests.length,4,'stale batch must not be saved');
+    assert.equal(dom.window.eval('selected.size'),199);
     node('batch-folder-cancel').click();assert(!node('batch-folder-dialog').open);
+    assert(!node('batch-folder-items'),'release the closed preview');
     assert.equal(calls.filter(call=>call.path==='api/operations/start').length,0);assert.deepEqual(errors,[]);
   } finally {dom.window.close();}
 }

@@ -1,5 +1,6 @@
 import {mountWallUserControls} from './wall-user-controls.jsx';
 import {mountBasketControls} from './basket-controls.jsx';
+import {mountBatchFolder} from './batch-folder.jsx';
 import {mountBundleReview} from './bundle-review.jsx';
 import {mountPictureViewer} from './picture-viewer.jsx';
 import {mountOperationCard} from './operation-card.jsx';
@@ -54,6 +55,7 @@ globalThis.mountExecutionControls = mountExecutionControls;
 
 globalThis.mountOperationCard = mountOperationCard;
 
+globalThis.mountBatchFolder = mountBatchFolder;
 globalThis.mountBundleReview = mountBundleReview;
 globalThis.mountPictureViewer = mountPictureViewer;
 

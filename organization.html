@@ -77,7 +77,7 @@
 <p id="editor-original" class="path"></p><div id="editor-error" class="error" role="alert" hidden></div>
 <div class="actions"><button id="editor-cancel" type="button">取消</button><button id="editor-save" class="primary" type="submit">保存分类位置</button></div>
 </form></dialog>
-<dialog id="batch-folder-dialog" aria-labelledby="batch-folder-title"><h2 id="batch-folder-title">批量调整分类目录</h2><p>只修改勾选文件的分类建议，保留当前建议文件名。位置变化的项回到待核对；其他项保持原状态。原件不变，不会立即复制或移动。</p><label for="batch-folder-input">分类相对目录（例如 照片/旅行 或 视频/待观看）</label><input id="batch-folder-input" maxlength="4096" autocomplete="off" spellcheck="false"><p>用 / 分隔层级，不能填写磁盘绝对路径。重名或文件与目录冲突会拒绝整批保存。整组复制影片时，请将同组所有分段调整到同一目录。</p><button id="batch-folder-preview">预览分类调整</button><p id="batch-folder-summary" role="status"></p><ul id="batch-folder-items" class="execution-items"></ul><p id="batch-folder-error" class="error" role="alert" hidden></p><div class="actions"><button id="batch-folder-cancel">取消</button><button id="batch-folder-save" disabled>确认保存计划</button></div></dialog>
+<dialog id="batch-folder-dialog" aria-labelledby="batch-folder-title"></dialog>
 <dialog id="picture-viewer" aria-labelledby="picture-title"></dialog>
 <dialog id="bundle-review-dialog" aria-labelledby="bundle-review-title"></dialog>
 <dialog id="execution" aria-labelledby="execution-title"><h2 id="execution-title">确认文件操作</h2><p id="execution-summary" class="execution-summary"></p><p id="execution-help">只处理确认清单中的文件，其他文件保持原位置。</p><ul id="execution-items" class="execution-items"></ul><div id="execution-controls"></div></dialog>
@@ -87,7 +87,7 @@
 const $=id=>document.getElementById(id), names={pending:'待核对',include:'已纳入',hold:'暂缓'};
 const filters=['search','kind','state','risk','folder','photo-month','source-folder','sort'];
 let data=null,page=0,visible=[],pageItems=[],selected=new Set(),saving=false,editingId=null,mediaIds={},mediaAvailable=false,mediaLoaded=false,photos=new Map(),executionPreview=null,operationTimer=null,operating=true,monitorRevision=0,monitorFailures=0,handledTrash=new Set(),handledCopy=new Set();
-let pictureSequence=[],pictureIndex=0,pictureCompare=false,pictureCopies=false,folderPreview=null,folderIds=[];
+let pictureSequence=[],pictureIndex=0,pictureCompare=false,pictureCopies=false;
 let incomingReview=/^#(delete|compare)=([0-9a-f,]+)$/.exec(location.hash);
 if(incomingReview&&window.parent!==window)document.body.classList.add('embedded-review');
 let incomingUserPlan=location.hash.startsWith('#user-plan=')?location.hash.slice(11).split(','):[];
@@ -110,7 +110,7 @@ const folderOf=item=>{if(!item.selectable)return '需核对的分类位置';cons
 function error(message){$('error').textContent=message||'';$('error').hidden=!message;}
 function editorError(message){$('editor-error').textContent=message||'';$('editor-error').hidden=!message;}
 function fileSize(value){if(value<1024)return value+' B';if(value>=1073741824)return(value/1073741824).toFixed(2)+' GB';if(value>=1048576)return(value/1048576).toFixed(1)+' MB';return(value/1024).toFixed(1)+' KB';}
-async function request(body){const response=await fetch('api/organization',body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});const result=await response.json();if(!response.ok)throw new Error(result.error||'整理计划未保存');return result;}
+async function request(body,signal){const response=await fetch('api/organization',body?{signal,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});const result=await response.json();if(!response.ok)throw new Error(result.error||'整理计划未保存');return result;}
 const mediaOpenPending=new Map();
 let mediaOpenFeedbackRevision=0;
 function mediaOpenContext(){
@@ -178,7 +178,7 @@ function matchesWorkspaceQuery(item,query){
 }
 function render(changedFilter){
   for(const id of [...filters,'refresh','retry'])$(id).disabled=saving;
-  for(const id of ['editor-target','editor-save','editor-cancel','destination','choose-destination','batch-folder-input','batch-folder-preview','batch-folder-cancel'])$(id).disabled=saving||operating;
+  for(const id of ['editor-target','editor-save','editor-cancel','destination','choose-destination'])$(id).disabled=saving||operating;
   syncBrowseControls();
   if(!data)return;
   if(handledTrash.size)for(const item of managementItemsFor(data.items,selected))if(handledTrash.has(item.path))selected.delete(item.id);

@@ -254,23 +254,7 @@ for(const id of scope.filters)$(id).value='filter';$('view-mode').value='wall';s
         self.node(code, None, 'management.js', 'management_browse.js')
 
     def test_batch_dialog_requires_current_preview_and_shows_changed_items_after_save(self):
-        code = r"""
-const fs=require('fs'),vm=require('vm'),b=require(process.argv[2]);
-class Element{constructor(tag='div',text=''){this.tagName=tag.toUpperCase();this.textContent=text;this.children=[];this.attributes={};this.events={};this.value='';this.open=false;}append(...children){this.children.push(...children);}replaceChildren(...children){this.children=children;}setAttribute(key,value){this.attributes[key]=value;}getAttribute(key){return this.attributes[key];}addEventListener(name,handler){this.events[name]=handler;}showModal(){this.open=true;}close(){this.open=false;}focus(){}querySelectorAll(){return [];}}
-const nodes=new Map(),$=id=>{if(!nodes.has(id))nodes.set(id,new Element());return nodes.get(id);};
-const scope={$,make:(tag,cls,text)=>new Element(tag,text||''),photos:new Map(),mediaIds:{},visible:[],data:{items:[{id:'1',path:'source/photo.png',suggested_path:'old/photo.png',selectable:true}]},selected:new Set(['1']),saving:false,operating:false,handledTrash:new Set(),bundleReviewInfo:null,bundleReviewAnchor:null,bundleReviewRevision:0,pictureSequence:[],pictureIndex:0,pictureCompare:false,folderPreview:null,folderIds:[],filters:['search','kind','state','risk','folder','photo-month','source-folder','sort'],wallUsers:{reset(){}},folderBrowser:{reset(){}},render:()=>scope.syncBrowseControls(),folderOf:()=> 'old',buildFolders:()=>{},managementItemsFor:b.managementItemsFor,photoBrowseSequence:b.photoBrowseSequence};vm.createContext(scope);
-const {mountTestPictureViewer}=require(require('path').join(require('path').dirname(process.argv[1]),'frontend/view-test-dom.cjs'));
-scope.mountPictureViewer=(host,actions)=>mountTestPictureViewer(host,actions,tag=>new Element(tag),node=>nodes.set(node.id,node));
-const code=fs.readFileSync(process.argv[1],'utf8');vm.runInContext(code.slice(0,code.indexOf('function optionsFor')),scope);
-(async()=>{
-let writes=0;scope.request=async payload=>{if(payload.action==='folder-apply'){writes++;return scope.data;}return {folder:payload.folder,revision:'revision',items:[{path:'source/photo.png',before:'old/photo.png',after:'new/photo.png',changed:true}],changed_count:1,reset_count:1};};
-$('batch-folder').onclick();$('batch-folder-input').value='new';await $('batch-folder-preview').onclick();if($('batch-folder-save').disabled)throw Error('preview cannot confirm');
-$('batch-folder-input').value='changed after preview';$('batch-folder-input').oninput();await $('batch-folder-save').onclick();if(writes||!$('batch-folder-save').disabled)throw Error('edited directory reused old preview');
-await $('batch-folder-preview').onclick();await $('batch-folder-save').onclick();if(writes!==1||$('batch-folder-dialog').open||$('risk').value!=='selected'||$('state').value||scope.selected.size!==1)throw Error('saved items hidden or unselected');
-$('batch-folder').onclick();await $('batch-folder-preview').onclick();scope.request=async()=>{throw Error('整理计划已变化');};await $('batch-folder-save').onclick();if(!$('batch-folder-save').disabled||!$('batch-folder-error').textContent.includes('计划已变化'))throw Error('stale preview remains confirmable');
-})().catch(error=>{console.error(error);process.exitCode=1;});
-"""
-        self.node(code, None, 'management.js', 'management_browse.js')
+        self.node("require(process.argv[1])", None, 'frontend/batch-folder-test.cjs')
 
     def test_report_time_validation_keeps_zero_and_rejects_malformed_legacy_values(self):
         for value, expected in ((0, 0), (1.5, 1.5), (True, None), ('yesterday', None), (float('inf'), None), (10**500, None)):
