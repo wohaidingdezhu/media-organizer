@@ -25,24 +25,41 @@ assert.equal(requests.length,0);
 
     def test_batch_controls_only_appear_after_selection_and_video_or_busy_cannot_compare(self):
         self.node(r'''
-const html=fs.readFileSync(root+'/organization.html','utf8'),start=html.indexOf('function updateSelection()'),end=html.indexOf('function matchesRisk(',start);
-vm.runInContext(fs.readFileSync(root+'/management_browse.js','utf8'),scope);
-Object.assign(scope,{pageItems:[a,b],wallUsers:{update(){}},updateBasketControls(){}});vm.runInContext(html.slice(start,end),scope);
-scope.selected.clear();scope.updateSelection();assert($('trash-files').hidden);assert($('compare').hidden);assert($('clear').hidden);assert(!$('select-all-current').disabled);
-scope.selected.add(a.id);scope.updateSelection();assert(!$('trash-files').hidden);assert(!$('trash-files').disabled);assert($('trash-files').textContent.includes('1'));assert($('compare').disabled);
-scope.selected.add(b.id);scope.updateSelection();assert(!$('compare').disabled);assert($('selection').textContent.includes('2'));
-scope.operating=true;scope.updateSelection();assert($('compare').disabled);assert($('trash-files').disabled);
-scope.operating=false;scope.data.items[1].kind='视频';scope.updateSelection();assert($('compare').disabled);assert.equal(scope.selected.size,2);
+const {JSDOM}=require('jsdom');
+const dom=new JSDOM('<div id="toolbar"></div><div id="header"></div><div id="filters"></div>');
+global.window=dom.window;global.document=window.document;
+const {mountWorkspaceControls}=loadView('workspace-controls.jsx');
+const node=id=>document.getElementById(id);
+const controls=mountWorkspaceControls({toolbar:node('toolbar'),header:node('header'),filters:node('filters')},{});
+const selected=new Set(),chosen=[],pageItems=[a,b];
+function update(busy=false){
+  controls.selection({selected,chosen,pageItems,handledTrash:scope.handledTrash,mediaAvailable:true,
+    mediaIds:scope.mediaIds,busy,fileSize:String},false);
+}
+update();
+assert(node('trash-files').hidden && node('compare').hidden && node('clear').hidden);
+assert(!node('select-all-current').disabled);
+selected.add(a.id);chosen.push(a);update();
+assert(!node('trash-files').hidden && !node('trash-files').disabled && node('trash-files').textContent.includes('1'));
+assert(node('compare').disabled && node('select-page').indeterminate);
+selected.add(b.id);chosen.push(b);update();
+assert(!node('compare').disabled && node('selection').textContent.includes('2'));
+assert(node('select-page').checked && !node('select-page').indeterminate);
+update(true);assert(node('compare').disabled && node('trash-files').disabled);
+b.kind='视频';update();assert(node('compare').disabled && selected.size===2);
+scope.handledTrash.add(b.path);update();
+assert(node('trash-files').disabled && node('include').disabled && node('batch-folder').disabled);
+dom.window.close();
 ''')
 
     def test_collapsed_filter_summary_tracks_active_values_and_reset_without_mutation(self):
         self.node(r'''
-vm.runInContext(management.slice(management.indexOf('function syncBrowseFilterSummary()'),management.indexOf('function syncBrowseControls()')),scope);
-scope.syncBrowseFilterSummary();assert.equal($('browse-options-summary').textContent,'筛选与排序');
-$('sort').value='size';$('photo-month').value='2026/10';scope.syncBrowseFilterSummary();assert($('browse-options-summary').textContent.includes('2'));
-assert.equal($('sort').value,'size');assert.equal($('photo-month').value,'2026/10');assert.equal(scope.selected.size,1);
-$('source-folder').value='C:\\generated';scope.syncBrowseFilterSummary();assert($('browse-options-summary').textContent.includes('3'));
-for(const id of ['sort','photo-month','source-folder'])$(id).value='';scope.syncBrowseFilterSummary();assert.equal($('browse-options-summary').textContent,'筛选与排序');
+const {filterSummary}=loadView('workspace-controls.jsx');
+const values=Object.freeze({sort:'size','photo-month':'2026/10'});
+assert.equal(filterSummary({}),'筛选与排序');
+assert(filterSummary(values).includes('2 项'));
+assert(filterSummary({...values,'source-folder':'C:\generated'}).includes('3 项'));
+assert.equal(filterSummary({sort:'','photo-month':'','source-folder':''}),'筛选与排序');
 ''')
 
     def test_similarity_paging_reaches_every_pair_and_clamps_boundaries_without_operations(self):

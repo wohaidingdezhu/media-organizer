@@ -832,6 +832,73 @@ async function verifyWorkspaceBatchLimits() {
   } finally {dom.window.close();}
 }
 
+async function verifyFilterTransitions() {
+  const source=items.map((item,i)=>({...item, kind:i?'照片':'视频'}));
+  const {dom,calls,errors}=fixture(photos,'photos.html',[],source);
+  const {window}=dom, node=id=>get(window.document,id);
+  try {
+    await until(()=>window.eval('!!data&&!saving&&!operating&&photos.size===200'),'photo filters ready');
+    change(window,node('photo-month'),'2026/11');
+    change(window,node('kind'),'');
+    assert.equal(node('view-mode').value,'list','all media must also show videos');
+    assert.equal(window.eval('visible.length'),201);
+    change(window,node('photo-month'),'2026/11');
+    assert.equal(window.eval('visible.length'),200);
+    change(window,node('kind'),'视频');
+    assert.equal(node('photo-month').value,'');
+    assert(node('photo-month').disabled);
+    assert.equal(window.eval('visible.length'),1);
+    change(window,node('kind'),'');
+    node('select-all-current').click();
+    node('next').click();
+    node('select-page').click();
+    const search=node('search');
+    const compose=value=>{
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set.call(search,value);
+      search.dispatchEvent(new window.InputEvent('input',{bubbles:true,isComposing:true}));
+    };
+    search.dispatchEvent(new window.CompositionEvent('compositionstart',{bubbles:true}));
+    compose('yang');
+    assert.equal(window.eval('selected.size'),100,'uncommitted text must not clear the selection');
+    assert.equal(window.eval('page'),1);
+    assert.equal(window.eval('visible.length'),201);
+    compose('');
+    search.dispatchEvent(new window.CompositionEvent('compositionend',{bubbles:true}));
+    assert.equal(window.eval('selected.size'),100);
+    change(window,search,'  ');
+    assert.equal(window.eval('selected.size'),100);
+    assert.equal(window.eval('page'),1,'whitespace does not change the results');
+    change(window,node('sort'),'name');
+    assert.equal(window.eval('selected.size'),100);
+    assert(node('browse-options-summary').textContent.includes('1 项生效'));
+    search.dispatchEvent(new window.CompositionEvent('compositionstart',{bubbles:true}));
+    compose('样例-199');
+    search.dispatchEvent(new window.CompositionEvent('compositionend',{bubbles:true}));
+    assert.equal(window.eval('visible.length'),1);
+    assert.equal(window.eval('selected.size'),0);
+    node('select-all-current').click();
+    change(window,node('risk'),'selected');
+    node('clear').click();
+    assert.equal(window.eval('visible.length'),0);
+    assert(!node('exit-selected').hidden);
+    node('exit-selected').click();
+    assert.equal(window.eval('visible.length'),1);
+    assert.equal(search.value,'样例-199');
+    assert.equal(node('sort').value,'name');
+    change(window,search,'JPG');
+    node('select-all-current').click();
+    change(window,search,' jpg ');
+    assert.equal(window.eval('selected.size'),50);
+    assert.equal(search.value,' jpg ');
+    node('reset-filters').click();
+    assert.equal(search.value,'');
+    assert.equal(window.eval('selected.size'),0);
+    assert.equal(node('browse-options-summary').textContent,'筛选与排序');
+    assert(!calls.some(c=>c.path==='api/operations/start'));
+    assert.deepEqual(errors,[]);
+  } finally {window.close();}
+}
+
 async function verifyBrowseSelectionScope() {
   const video = {...items[0], kind:'视频', name:'生成视频.mp4', path:'G:\\生成\\video.mp4'};
   const ui = fixture(organize, 'organize.html', [], [video, ...items.slice(1)]);
@@ -1071,6 +1138,9 @@ async function verifyFolderTreeReuse() {
     assert.equal(run('visible.length'),1);
     assert(namesRead<100,'narrower search read '+namesRead+' names instead of the previous matches');
     assert.equal(reads,0,'search rebuilt unchanged folder tree');
+    namesRead=0;
+    change(dom.window,node('search'),' 样例-4999 ');
+    assert.equal(namesRead,0,'equivalent query must not re-read rows');
     change(dom.window,node('search'),'样例-499');
     assert.equal(run('visible.length'),11,'backspace restores prior matches');
     change(dom.window,node('search'),'样例-5000');
@@ -1095,6 +1165,16 @@ async function verifyFolderTreeReuse() {
     assert(cards().includes('已调整')&&!cards().includes('分类'),'same-size plan replacement must refresh folders');
     change(dom.window,mode,'source');
     assert(cards().includes('影片'));
+    // 空间统计可以跳转到前 1000 项以外的原目录。控件和实际结果必须保持一致。
+    run('data.items=generated.slice(0,1001).map((item,i)=>({...item,source_folder:"/generated/"+String(i).padStart(4,"0")}));buildFolders();resetListFilters();render()');
+    assert.equal(node('source-folder').options.length,1001);
+    run('storageFilter("folder","/generated/1000")');
+    assert.equal(node('source-folder').value,'/generated/1000');
+    assert.equal(run('visible.length'),1);
+    assert.equal(run('visible[0].id'),identifier(1001));
+    node('reset-filters').click();
+    assert.equal(node('source-folder').value,'');
+    assert.equal(node('source-folder').options.length,1001);
     assert.deepEqual(errors,[]);
   } finally {dom.window.close();}
 }
@@ -1479,7 +1559,7 @@ async function verifyOperationRecovery() {
   }
 }
 
-(async () => { await verifyDuplicates(); await verifyCancelledDuplicateReview(); await verifyWorkspace(); await verifyOperationProgress(); await verifyOperationRecovery(); await verifyBatchFolderReviewContext(); await verifyBatchFolderPendingControls(); await verifyPhotoViewerFallback(); await verifyPhotoViewerActions(); await verifySharedOriginalOpen(); await verifySharedVideoOpen(); await verifyBrowseSelectionScope(); await verifyWorkspaceBatchLimits(); await verifyWorkspaceSelectionScale(); await verifyFolderTreeReuse(); await verifyBundleReviewFlow(); await verifyBasketControls(); await verifyWallUserControls(); await verifyLargeConfirmation(); await verifyExternalBatchConfirmation(); await verifyCancellablePreviewWait(); await verifyPendingSubmission(); await verifyResultNavigation(); await verifyOrganizedCopyCards(); })().catch(error => {
+(async () => { await verifyDuplicates(); await verifyCancelledDuplicateReview(); await verifyWorkspace(); await verifyOperationProgress(); await verifyOperationRecovery(); await verifyBatchFolderReviewContext(); await verifyBatchFolderPendingControls(); await verifyPhotoViewerFallback(); await verifyPhotoViewerActions(); await verifySharedOriginalOpen(); await verifySharedVideoOpen(); await verifyFilterTransitions();await verifyBrowseSelectionScope(); await verifyWorkspaceBatchLimits(); await verifyWorkspaceSelectionScale(); await verifyFolderTreeReuse(); await verifyBundleReviewFlow(); await verifyBasketControls(); await verifyWallUserControls(); await verifyLargeConfirmation(); await verifyExternalBatchConfirmation(); await verifyCancellablePreviewWait(); await verifyPendingSubmission(); await verifyResultNavigation(); await verifyOrganizedCopyCards(); })().catch(error => {
   console.error(error);
   process.exitCode = 1;
 });

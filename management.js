@@ -35,11 +35,11 @@ function applyBundleSelection(report,items,kind){
   selected=new Set(items.map(item=>item.id));
   buildFolders();
   // 清掉旧筛选，避免勾选成功后仍看不到跨目录的组员。
-  for(const id of filters)$(id).value='';
+  for(const id of filters)browse[id]='';
   wallUsers.reset();
-  $('kind').value=kind;
-  $('risk').value='selected';
-  if(kind==='视频')$('view-mode').value='list';
+  browse.kind=kind;
+  browse.risk='selected';
+  if(kind==='视频')browse['view-mode']='list';
   page=0;
   $('notice').textContent=`已勾选本组 ${items.length} 项${kind}，替换之前的勾选。请核对归属与分类目录，再纳入计划。附属文件须另行整组预览确认。`;
 }
@@ -63,7 +63,7 @@ const workspaceMediaActions = {
   },
 };
 function refreshWorkspaceSelection() {
-  if ($('risk').value === 'selected') {
+  if (browse.risk === 'selected') {
     render();
     return;
   }
@@ -95,7 +95,7 @@ function renderWorkspaceMedia() {
     busy: saving || operating,
     opening: new Map(mediaOpenPending),
     saving,
-  }, $('view-mode').value === 'wall');
+  }, browse['view-mode'] === 'wall');
 }
 function viewPictures(items,{copies=false,sequence=visible}={}){
   if(!items.length)return;pictureSession++;pictureFailures.clear();pictureCopies=copies;pictureCompare=!copies&&items.length===2;
@@ -142,27 +142,30 @@ function renderPictureViewer(preserveError=false){
   syncPictureViewer();
 }
 function turnPicture(step){if(pictureCompare)return;const next=pictureIndex+step;if(next<0||next>=pictureSequence.length)return;pictureIndex=next;pictureSession++;renderPictureViewer();}
-function syncBrowseFilterSummary(){
-  const summary=$('browse-options-summary');if(!summary)return;
-  const count=['sort','photo-month','source-folder'].filter(id=>$(id).value).length;
-  summary.textContent=count?`筛选与排序（${count} 项生效）`:'筛选与排序';
-}
 function syncBrowseControls(){
-  syncBrowseFilterSummary();
   bundleReview?.refresh();
   if(typeof syncExecutionControls==='function')syncExecutionControls();
   for(const id of ['quick-choose','quick-preview','quick-destination','quick-save-settings','quick-all-batches','quick-correct'])$(id).disabled=saving||operating;
   if(typeof syncOrganizedCards==='function')syncOrganizedCards();
   if(typeof syncQuickIssueControls==='function')syncQuickIssueControls();
-  $('reset-filters').disabled=saving;
   batchFolder?.refresh();
   if(pictureView)syncPictureViewer();
 }
 $('picture-viewer').addEventListener('keydown',event=>{if(pictureCompare||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||['INPUT','TEXTAREA','SELECT'].includes(event.target.tagName))return;if(event.key==='ArrowLeft'||event.key==='ArrowRight'){event.preventDefault();turnPicture(event.key==='ArrowLeft'?-1:1);}});
 $('picture-viewer').addEventListener('close',()=>{pictureSession++;pictureSequence=[];pictureIndex=0;pictureCopies=false;pictureCompare=false;pictureFailures.clear();setPictureError('');});
-$('reset-filters').onclick=()=>{if(saving)return;for(const id of filters)$(id).value='';wallUsers.reset();folderBrowser.reset();if($('view-mode').value==='wall')$('kind').value='照片';page=0;selected.clear();$('notice').textContent='已重置筛选，勾选项已清空。';render();};
+function resetBrowseFilters(){
+  if(saving)return;
+  for(const id of filters)browse[id]='';
+  wallUsers.reset();
+  folderBrowser.reset();
+  if(browse['view-mode']==='wall')browse.kind='照片';
+  page=0;
+  selected.clear();
+  $('notice').textContent='已重置筛选，勾选项已清空。';
+  render();
+}
 let batchFolder;
-$('batch-folder').onclick=()=>{
+function openBatchFolder(){
   if(saving||operating||!selected.size||selected.size>200)return;
   const items=managementItemsFor(data.items,selected);
   if(items.length!==selected.size)return;
@@ -184,7 +187,7 @@ $('batch-folder').onclick=()=>{
   const folders=new Set(items.map(item=>item.selectable
     ? item.suggested_path.slice(0,Math.max(0,item.suggested_path.lastIndexOf('/'))) : ''));
   batchFolder.open(items,folders.size===1?[...folders][0]:'');
-};
+}
 
 function applyFolderPlan(report,ids,changed){
   data=report;
@@ -192,40 +195,61 @@ function applyFolderPlan(report,ids,changed){
   buildFolders();
   wallUsers.reset();
   folderBrowser.reset();
-  for(const id of filters)$(id).value='';
-  $('risk').value='selected';
-  if($('view-mode').value==='wall')$('kind').value='照片';
+  for(const id of filters)browse[id]='';
+  browse.risk='selected';
+  if(browse['view-mode']==='wall')browse.kind='照片';
   page=0;
   $('notice').textContent=`已保存 ${changed} 项分类调整。请核对并纳入计划，再预览复制；原件不变。`;
 }
-$('select-all-current').onclick=()=>setPageSelection(!$('select-page').checked);
-$('compare').onclick=()=>{
+function compareSelected(){
   if(saving||operating||selected.size!==2)return;
   const pair=managementItemsFor(data.items,selected,{reportOrder:true});
   if(pair.length===2&&pair.every(item=>item.kind==='照片'))viewPictures(pair);
-};
+}
 function clearSelectionForScope(){
   selected.clear();
-  if($('risk').value==='selected'){
-    $('risk').value='';
+  if(browse.risk==='selected'){
+    browse.risk='';
     $('notice').textContent='筛选范围已改变，已清空勾选并退出“只看当前勾选”。';
   }
 }
-$('view-mode').onchange=()=>{
-  if(saving)return;
-  if($('view-mode').value==='wall'&&$('kind').value!=='照片'){
-    $('kind').value='照片';
-    clearSelectionForScope();
+function workspaceQuery(text){
+  return text.trim().toLocaleLowerCase();
+}
+function changeBrowseFilter(id,value){
+  if(saving||browse[id]===value)return;
+  // 用户可能只是在编辑空格或大小写。保持输入框原文，避免清空勾选和重新扫描列表。
+  if(id==='search'&&workspaceQuery(value)===workspaceQuery(browse.search)){
+    browse.search=value;
+    workspaceControls.filters(browse,choices,saving);
+    return;
   }
+  browse[id]=value;
   page=0;
-  render();
-};
-function optionsFor(id,values,label){$(id).replaceChildren();const all=make('option','',label);all.value='';$(id).append(all);for(const value of [...new Set(values)].filter(Boolean).sort().slice(0,1000)){const option=make('option','',value);option.value=value;$(id).append(option);}}
+  // 只切换布局或排序时，保留跨页勾选。照片墙不能隐藏仍被勾选的视频。
+  if(id==='view-mode'){
+    if(value==='wall'&&browse.kind!=='照片'){
+      browse.kind='照片';
+      clearSelectionForScope();
+    }
+  }else{
+    if(id==='kind'&&value!=='照片'){
+      browse['view-mode']='list';
+      browse['photo-month']='';
+    }
+    if(id==='risk'&&['copied','trashed','selected','basket'].includes(value))browse.state='';
+    if(id!=='sort'&&!(id==='risk'&&value==='selected'))clearSelectionForScope();
+  }
+  render(id);
+}
+function optionsFor(values,label){
+  const limited=[...values].filter(Boolean).sort().slice(0,1000);
+  return [['',label],...limited.map(value=>[value,value])];
+}
 async function api(route,body){const response=await fetch(route,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});const result=await response.json();if(!response.ok)throw new Error(result.error||'请求失败');return result;}
 async function checkDisks(){try{const result=await api('api/roots');$('disk-status').replaceChildren();for(const root of result.roots)$('disk-status').append(make('p','',`${root.status==='available'?'来源可访问':'来源不可访问（磁盘未连接、文件夹移走或权限问题）'}：${root.path}`));}catch(err){$('disk-status').textContent=err.message;}}
 $('check-disks').onclick=checkDisks;
-async function loadExtras(){const results=await Promise.allSettled([api('api/photos'),api('api/changes')]);if(results[0].status==='fulfilled'){const items=results[0].value.items;photos=new Map(items.map(item=>[item.id,item]));optionsFor('photo-month',items.map(item=>item.month),'全部照片年月');render();renderOrganizedResults();if($('picture-viewer').open)renderPictureViewer(true);}else error('照片清单读取失败：'+results[0].reason.message);if(results[1].status==='fulfilled'){const result=results[1].value;const labels={added:'新增',changed:'发生变化',absent:'本次未扫描到'};$('changes-list').replaceChildren();$('changes-list').append(make('p','',result.message||`对比 ${result.previous_created_at}：新增 ${result.counts.added} · 变化 ${result.counts.changed} · 本次未扫描到 ${result.counts.absent}`));for(const item of result.items.slice(0,200))$('changes-list').append(make('p','path',labels[item.state]+'：'+item.path));if(result.items.length>200)$('changes-list').append(make('p','','仅展示前 200 项。'));}else $('changes-list').textContent='比较失败：'+results[1].reason.message;checkDisks();refreshOperations();refreshBasket();}
-const oldBuildFolders=buildFolders;buildFolders=function(){oldBuildFolders();optionsFor('source-folder',data.items.map(item=>item.source_folder),'全部原文件夹');};
+async function loadExtras(){const results=await Promise.allSettled([api('api/photos'),api('api/changes')]);if(results[0].status==='fulfilled'){const items=results[0].value.items;photos=new Map(items.map(item=>[item.id,item]));choices.month=optionsFor(new Set(items.map(item=>item.month)),'全部照片年月');render();renderOrganizedResults();if($('picture-viewer').open)renderPictureViewer(true);}else error('照片清单读取失败：'+results[0].reason.message);if(results[1].status==='fulfilled'){const result=results[1].value;const labels={added:'新增',changed:'发生变化',absent:'本次未扫描到'};$('changes-list').replaceChildren();$('changes-list').append(make('p','',result.message||`对比 ${result.previous_created_at}：新增 ${result.counts.added} · 变化 ${result.counts.changed} · 本次未扫描到 ${result.counts.absent}`));for(const item of result.items.slice(0,200))$('changes-list').append(make('p','path',labels[item.state]+'：'+item.path));if(result.items.length>200)$('changes-list').append(make('p','','仅展示前 200 项。'));}else $('changes-list').textContent='比较失败：'+results[1].reason.message;checkDisks();refreshOperations();refreshBasket();}
 $('choose-destination').onclick=async()=>{
   if(operating||saving)return;
   const button=$('choose-destination'),label=button.textContent;
@@ -307,7 +331,7 @@ async function previewOperation(mode,bundle=false,photoBundle=false,quick=false,
     if(revision===executionCheckRevision){executionChecking=false;clearExecutionWait();saving=false;render();syncExecutionControls();}
   }
 }
-$('copy-files').onclick=()=>previewOperation('copy');$('trash-files').onclick=()=>previewOperation('trash');
+$('copy-files').onclick=()=>previewOperation('copy');
 $('copy-bundles').onclick=()=>previewOperation('copy',true);
 $('copy-photo-bundles').onclick=()=>previewOperation('copy',false,true);
 $('quick-preview').onclick=()=>previewOperation('copy',false,false,true);
@@ -338,7 +362,7 @@ async function submitExecution(){
   syncExecutionControls();
   try{
     const started=await api('api/operations/start',{token:executionPreview.token});submittedOperationId=started.id;
-    selected.clear();if($('risk').value==='selected')$('risk').value='';$('notice').textContent='操作已开始，请保持本机服务运行，完成后重新扫描。';
+    selected.clear();if(browse.risk==='selected')browse.risk='';$('notice').textContent='操作已开始，请保持本机服务运行，完成后重新扫描。';
   }catch(err){
     error('启动请求未确认：'+err.message+'。正在读取操作记录，请勿重复执行。');
   }finally{
@@ -438,8 +462,8 @@ async function reviewRemaining(id){
     wallUsers.reset();folderBrowser.reset();
     selected=new Set(advice.ids);
     showSelection=true;
-    for(const filter of filters)$(filter).value='';
-    $('risk').value='selected';$('view-mode').value='list';page=0;
+    for(const filter of filters)browse[filter]='';
+    browse.risk='selected';browse['view-mode']='list';page=0;
   }catch(err){if(operationViews.get(id)===view){view.recovery={error:err.message};error(err.message);}}
   finally{saving=false;view.recovering=false;render();if(operationViews.get(id)===view){operationCard(view.job);if(showSelection)$('selection').scrollIntoView({block:'start'});}}
 }
