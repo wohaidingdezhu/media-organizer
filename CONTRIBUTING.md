@@ -46,6 +46,12 @@
 
 练习时先读 [页面测试](frontend/workspace-test.cjs) 的 `verifyTargetEditor` 和 `verifyQuickSettings`。试着把设置响应推迟到用户输入之后，观察 [整理设置](frontend/quick-settings.jsx) 如何保留目标目录和分批范围。运行 `python -m unittest test_organization_plan test_library_server.ReportServerTests.test_organization_target_edit_api_validates_persists_and_restores test_library_server.ReportServerTests.test_react_workspaces_keep_duplicate_and_cleanup_workflows` 验证过期提交和跨页勾选。
 
+### 跨窗口保存与冲突恢复
+
+在 [整理页](organization.html) 的 `save` 中，勾选标识和 `revision` 一起提交。[本机服务](library_server.py) 要求批量核对状态及单项路径写入携带有效的计划版本。[计划层](organization_plan.py) 在锁内比对版本，再写入核对状态。批量核对冲突时，HTTP 409 直接返回同一时刻的清单，页面通过 [unchangedReviewIds](management_browse.js) 保留身份、目标和核对状态一致的勾选。页面不会自动补交。
+
+运行 `python -m unittest test_library_server.ReportServerTests.test_stale_review_never_includes_a_target_edited_in_another_window test_library_server.ReportServerTests.test_react_workspaces_keep_duplicate_and_cleanup_workflows`。对照 [verifyCrossPageReviewConflict](frontend/workspace-test.cjs)，检查 104 项中跨页变动 3 项后，重试请求只带剩下的 101 项及新版本。
+
 ### 从“勾选本组”学习一次完整的界面交互
 
 1. 从 [媒体卡片](frontend/workspace-media.jsx) 的 `actions.bundle(item)` 进入 [页面适配代码](management.js) 的 `openBundleReview`。首次打开时挂载弹窗，后续复用。页面持有跨页勾选、当前清单和文件操作状态。

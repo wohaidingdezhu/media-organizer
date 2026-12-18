@@ -63,6 +63,14 @@ def _csv_cell(value):
     return value
 
 
+class ReviewConflict(ValueError):
+    """Return the exact plan that invalidated a batch, without saving any part of it."""
+
+    def __init__(self, plan):
+        super().__init__("整理计划已变化，本批未保存。请核对最新清单。")
+        self.plan = plan
+
+
 class OrganizationPlan:
     """Build a plan from one scan and persist only its review decisions.
 
@@ -395,17 +403,22 @@ class OrganizationPlan:
             finally:
                 os.close(directory)
 
-    def set_states(self, ids, state):
+    def set_states(self, ids, state, *, revision=None):
         if not isinstance(state, str) or state not in STATES:
             raise ValueError("整理状态必须为 pending、include 或 hold")
         if not isinstance(ids, list) or not 1 <= len(ids) <= MAX_UPDATE_IDS:
             raise ValueError(f"每次请选择 1–{MAX_UPDATE_IDS} 个文件")
         if any(not isinstance(identifier, str) or identifier not in self._by_id for identifier in ids):
             raise ValueError("文件标识不属于当前扫描报告")
+        if len(set(ids)) != len(ids):
+            raise ValueError("核对清单中有重复文件标识")
         with self._lock:
             directory = self._open_directory()
             try:
                 states, overrides, items = self._load_review(directory)
+                # 跨页勾选来自同一版本。其他窗口改过路径或状态时，旧窗口不能替用户确认新计划。
+                if revision is not None and revision != self._revision(states, overrides):
+                    raise ReviewConflict(self._snapshot(states, overrides, items))
                 for identifier in ids:
                     if state == "pending":
                         states.pop(identifier, None)

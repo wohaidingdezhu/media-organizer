@@ -200,7 +200,9 @@ class ReportServerTests(unittest.TestCase):
         headers, _ = request(server, self.prefix+'api/notes', 'POST', {'key': self.key, 'rating': 6})
         self.assertIn('400 Bad Request', headers)
         self.assertEqual((self.output/'library-notes.json').read_bytes(), saved)
-        request(server, self.prefix+'api/organization', 'POST', {'ids': [item['id']], 'state': 'include'})
+        revision = json.loads(request(server, self.prefix+'api/organization')[1])['revision']
+        request(server, self.prefix+'api/organization', 'POST', {'ids': [item['id']], 'state': 'include',
+                                                                  'revision': revision})
         payload = {'mode': 'copy', 'ids': [item['id']], 'destination': str(destination.resolve())}
         for origin in (None, 'http://evil.example'):
             headers, _ = request(server, self.prefix+'api/operations/preview', 'POST', payload, origin=origin)
@@ -230,7 +232,7 @@ class ReportServerTests(unittest.TestCase):
         try:
             for payload in ({'ids': [identifier], 'state': 'hold'},
                             {'action': 'target', 'id': identifier, 'target': 'other/photo.jpg'}):
-                headers, body = request(server, self.prefix+'api/organization', 'POST', payload)
+                headers, body = request(server, self.prefix+'api/organization', 'POST', {**payload, 'revision': before['revision']})
                 self.assertIn('400 Bad Request', headers)
                 self.assertIn('等待完成', json.loads(body)['error'])
         finally:
@@ -420,11 +422,11 @@ class ReportServerTests(unittest.TestCase):
         items = json.loads(body)["items"]
         self.assertFalse((self.report / "organization-plan.json").exists())
         headers, body = request(server, self.prefix + "api/organization", "POST",
-                                {"ids": [items[0]["id"]], "state": "include"})
+                                {"ids": [items[0]["id"]], "state": "include", "revision": json.loads(body)["revision"]})
         self.assertIn("200 OK", headers)
         self.assertEqual(json.loads(body)["counts"]["include"], 1)
         request(server, self.prefix + "api/organization", "POST",
-                {"ids": [items[1]["id"]], "state": "hold"})
+                {"ids": [items[1]["id"]], "state": "hold", "revision": json.loads(body)["revision"]})
         reopened = self.server()
         headers, body = request(reopened, self.prefix + "api/organization")
         self.assertEqual(json.loads(body)["counts"], {"total": 2, "pending": 0, "include": 1, "hold": 1})
@@ -438,6 +440,36 @@ class ReportServerTests(unittest.TestCase):
         self.assertIn(sample_path('/synthetic/photo.jpg').encode(), body)
         self.assertNotIn(sample_path('/synthetic/video.mp4').encode(), body)
 
+    def test_stale_review_never_includes_a_target_edited_in_another_window(self):
+        server = self.server()
+        route = self.prefix + "api/organization"
+        initial = json.loads(request(server, route)[1])
+        ids = [item["id"] for item in initial["items"]]
+        headers, body = request(server, route, "POST", {
+            "action": "target", "id": ids[0], "target": "新目录/photo.jpg",
+            "revision": initial["revision"],
+        })
+        self.assertIn("200 OK", headers)
+        latest = json.loads(body)
+        path = self.report / "organization-plan.json"
+        saved = path.read_bytes()
+        for state in ("include", "hold", "pending"):
+            headers, body = request(server, route, "POST", {
+                "ids": ids, "state": state, "revision": initial["revision"],
+            })
+            self.assertIn("409 Conflict", headers)
+            self.assertEqual(json.loads(body)["plan"], latest)
+            self.assertEqual(path.read_bytes(), saved)
+        for extra in ({}, {"revision": None}, {"revision": ""}, {"revision": 123}):
+            headers, _ = request(server, route, "POST", {"ids": ids, "state": "include", **extra})
+            self.assertIn("400 Bad Request", headers)
+            self.assertEqual(path.read_bytes(), saved)
+        headers, body = request(server, route, "POST", {
+            "ids": ids[1:], "state": "include", "revision": latest["revision"],
+        })
+        self.assertIn("200 OK", headers)
+        self.assertEqual([row["state"] for row in json.loads(body)["items"]], ["pending", "include"])
+
     def test_large_state_update_is_atomic_and_does_not_expand_other_request_limits(self):
         report = self.report / "report.json"
         data = json.loads(report.read_text())
@@ -449,16 +481,19 @@ class ReportServerTests(unittest.TestCase):
         server = self.server()
         route = self.prefix + "api/organization"
         origin = f"http://127.0.0.1:{server.server_port}"
-        ids = [item["id"] for item in json.loads(request(server, route)[1])["items"]]
-        payload = {"ids": ids[:1000], "state": "hold"}
+        plan = json.loads(request(server, route)[1])
+        ids = [item["id"] for item in plan["items"]]
+        payload = {"ids": ids[:1000], "state": "hold", "revision": plan["revision"]}
         self.assertGreater(len(json.dumps(payload)), viewer.MAX_REQUEST)
         headers, body = request(server, route, "POST", payload, origin=origin)
         self.assertIn("200 OK", headers, body[:128])
         self.assertEqual(json.loads(body)["counts"]["hold"], 1000)
         state = self.report / "organization-plan.json"
         saved = state.read_bytes()
-        for path, invalid in [(route, {"ids": ids, "state": "pending"}),
-                              (route, {"ids": ids[:999] + ["f"*64], "state": "pending"}),
+        revision = json.loads(body)["revision"]
+        for path, invalid in [(route, {"ids": ids, "state": "pending", "revision": revision}),
+                              (route, {"ids": ids[:999] + ["f"*64], "state": "pending", "revision": revision}),
+                              (route, {"ids": ids[:999] + [ids[0]], "state": "include", "revision": revision}),
                               (route, {**payload, "action": "folder-preview", "folder": "新目录"}),
                               (self.prefix + "api/operations/preview", {"ids": ids[:1000], "mode": "trash"})]:
             headers, body = request(server, path, "POST", invalid, origin=origin)
@@ -471,9 +506,10 @@ class ReportServerTests(unittest.TestCase):
 
     def test_organization_rejects_invalid_requests_and_preserves_damaged_state(self):
         server = self.server()
-        items = json.loads(request(server, self.prefix + "api/organization")[1])["items"]
-        for payload in ([], {}, {"ids": ["unknown"], "state": "include"},
-                        {"ids": [items[0]["id"]], "state": "move"}):
+        plan = json.loads(request(server, self.prefix + "api/organization")[1])
+        items = plan["items"]
+        for payload in ([], {}, {"ids": ["unknown"], "state": "include", "revision": plan["revision"]},
+                        {"ids": [items[0]["id"]], "state": "move", "revision": plan["revision"]}):
             headers, _ = request(server, self.prefix + "api/organization", "POST", payload)
             self.assertIn("400 Bad Request", headers)
         headers, _ = request(server, self.prefix + "api/organization", "POST",
@@ -484,7 +520,7 @@ class ReportServerTests(unittest.TestCase):
         for route in ("api/organization", "organization.csv", "organization.json"):
             self.assertIn("500 Internal Server Error", request(server, self.prefix + route)[0])
         headers, _ = request(server, self.prefix + "api/organization", "POST",
-                             {"ids": [items[0]["id"]], "state": "include"})
+                             {"ids": [items[0]["id"]], "state": "include", "revision": plan["revision"]})
         self.assertIn("400 Bad Request", headers)
         self.assertEqual(state.read_bytes(), b"{broken")
         self.assertIn("200 OK", request(server, self.prefix + "report.html")[0])
@@ -499,6 +535,7 @@ class ReportServerTests(unittest.TestCase):
                                  "revision": plan["revision"]})
         self.assertIn("200 OK", headers)
         self.assertTrue(json.loads(body)["items"][0]["target_edited"])
+        revision = json.loads(body)["revision"]
         saved = (self.report / "organization-plan.json").read_bytes()
         for target in (None, "照片/旧窗口/photo.jpg"):
             headers, body = request(server, self.prefix + "api/organization", "POST",
@@ -507,8 +544,9 @@ class ReportServerTests(unittest.TestCase):
             self.assertIn("400 Bad Request", headers)
             self.assertIn("整理计划已变化", json.loads(body)["error"])
             self.assertEqual((self.report / "organization-plan.json").read_bytes(), saved)
-        for payload in ({"action": "target", "id": item["id"], "target": "../escape.jpg"},
-                        {"action": "target", "id": item["id"]}, {"action": "move"}):
+        for payload in ({"action": "target", "id": item["id"], "target": "../escape.jpg", "revision": revision},
+                        {"action": "target", "id": item["id"], "revision": revision},
+                        {"action": "target", "id": item["id"], "target": None}, {"action": "move"}):
             headers, _ = request(server, self.prefix + "api/organization", "POST", payload)
             self.assertIn("400 Bad Request", headers)
             self.assertEqual((self.report / "organization-plan.json").read_bytes(), saved)
@@ -516,7 +554,7 @@ class ReportServerTests(unittest.TestCase):
         self.assertEqual(json.loads(request(reopened, self.prefix + "api/organization")[1])["items"][0]["suggested_path"],
                          "照片/自定义/photo.jpg")
         headers, body = request(reopened, self.prefix + "api/organization", "POST",
-                                {"action": "target", "id": item["id"], "target": None})
+                                {"action": "target", "id": item["id"], "target": None, "revision": revision})
         self.assertIn("200 OK", headers)
         self.assertFalse(json.loads(body)["items"][0]["target_edited"])
         self.assertEqual((self.report / "report.json").read_bytes(), before)

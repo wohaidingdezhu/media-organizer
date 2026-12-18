@@ -991,6 +991,70 @@ async function verifyQuickSettings() {
   } finally { dom.window.close(); }
 }
 
+async function verifyCrossPageReviewConflict() {
+  const source = items.slice(0,104).map((item,index) => ({...item,kind:index%2?'视频':'照片'}));
+  const {dom,errors,calls} = fixture(organize,'organize.html',[],source);
+  const run = code => dom.window.eval(code);
+  const node = id => get(dom.window.document,id);
+  try {
+    await until(()=>node('select-all-current')?.disabled===false && run('basketReady'),'review ready');
+    for (let page=0;page<3;page++) {
+      if (page) node('next').click();
+      node('select-all-current').click();
+    }
+    change(dom.window,node('risk'),'selected');
+    node('next').click();
+    node('next').click();
+    const picks = Array.from(run('selected'));
+    assert.equal(picks.length,104);
+    const writes = [];
+    const originalFetch = dom.window.fetch;
+    dom.window.fetch=(path,options)=>{
+      if (path!=='api/organization') return originalFetch(path,options);
+      return new Promise((resolve,reject)=>writes.push({payload:JSON.parse(options.body),resolve,reject}));
+    };
+    node('include').click();
+    node('include').click();
+    assert.equal(writes.length,1);
+    assert.deepEqual(writes[0].payload,{ids:picks,state:'include',revision:'initial'});
+    assert(node('review-message').textContent.includes('正在保存 104 项'));
+    assert(node('trash-files').disabled && node('clear').disabled && node('previous').disabled);
+    const rows = source.map(item=>({...item}));
+    rows[0].suggested_path='其他目录/更新.jpg';
+    rows[51].state='hold';
+    rows[103].selectable=false;
+    const latest = {...run('data'),revision:'current',items:rows};
+    writes[0].resolve({ok:false,status:409,json:async()=>({error:'整理计划已变化，本批未保存。',plan:latest})});
+    await until(()=>!run('saving'),'stale review unlocked');
+    const kept = picks.filter((_,index)=>![0,51,103].includes(index));
+    assert.equal(writes.length,1,'must not replay an outdated review');
+    assert.deepEqual(Array.from(run('selected')),kept);
+    assert.equal(run('page'),2);
+    assert.equal(run('visible.length'),101);
+    assert(node('review-message').textContent.includes('本批未保存'));
+    assert(node('review-message').textContent.includes('取消勾选 3 项'));
+    assert(!node('include').disabled && node('copy-files').disabled);
+    node('include').click();
+    assert.deepEqual(writes[1].payload,{ids:kept,state:'include',revision:'current'});
+    writes[1].reject(Error('临时断开'));
+    await until(()=>!run('saving'),'failed review unlocked');
+    assert(node('review-message').textContent.includes('临时断开'));
+    assert.deepEqual(Array.from(run('selected')),kept);
+    node('include').click();
+    assert.deepEqual(writes[2].payload,writes[1].payload);
+    const updated=rows.map(row=>kept.includes(row.id)?{...row,state:'include'}:row);
+    writes[2].resolve({ok:true,json:async()=>({...latest,revision:'saved',items:updated})});
+    await until(()=>!run('saving'),'review retry saved');
+    assert(!node('copy-files').disabled);
+    assert.deepEqual(Array.from(run('selected')),kept);
+    assert.equal(run('data.items[51].state'),'hold');
+    node('clear').click();
+    assert(!node('review-message'));
+    assert(!calls.some(call=>call.path==='api/operations/start'));
+    assert.deepEqual(errors,[]);
+  } finally {dom.window.close();}
+}
+
 async function verifyTargetEditor() {
   const {dom,errors} = fixture(organize,'organize.html');
   const node = id => get(dom.window.document,id);
@@ -1095,8 +1159,12 @@ async function verifyWorkspaceSelectionScale() {
     node('batch-folder-preview').click();
     await until(()=>node('batch-folder-error').textContent.includes('模拟超时'),'preview can be retried');
     node('batch-folder-cancel').click();
-    dom.window.fetch=fetchForScale;
     assert.equal(reads,0,'batch folder preview must use the existing index');
+    node('hold').click();
+    await until(()=>!dom.window.eval('saving')&&node('review-message')?.textContent.includes('模拟超时'),'retryable state save');
+    assert.equal(dom.window.eval('selected.size'),105);
+    assert.equal(reads,0,'waiting and failed saves must not refilter 50,000 report rows');
+    dom.window.fetch=fetchForScale;
     dom.window.eval('visible=generated;page=0;renderWorkspacePage()');
     reads=0;
     node('next').click();
@@ -1684,7 +1752,7 @@ async function verifyOperationRecovery() {
   }
 }
 
-(async () => { await verifyQuickSettings(); await verifyTargetEditor(); await verifyDuplicates(); await verifyCancelledDuplicateReview(); await verifyWorkspace(); await verifyOperationProgress(); await verifyOperationRecovery(); await verifyBatchFolderReviewContext(); await verifyBatchFolderPendingControls(); await verifyPhotoViewerFallback(); await verifyPhotoViewerActions(); await verifySharedOriginalOpen(); await verifySharedVideoOpen(); await verifyFilterTransitions();await verifyBrowseSelectionScope(); await verifyWorkspaceBatchLimits(); await verifyWorkspaceSelectionScale(); await verifyFolderTreeReuse(); await verifyBundleReviewFlow(); await verifyBasketControls(); await verifyWallUserControls(); await verifyLargeConfirmation(); await verifyExternalBatchConfirmation(); await verifyCancellablePreviewWait(); await verifyPendingSubmission(); await verifyResultNavigation(); await verifyOrganizedCopyCards(); })().catch(error => {
+(async () => { await verifyCrossPageReviewConflict(); await verifyQuickSettings(); await verifyTargetEditor(); await verifyDuplicates(); await verifyCancelledDuplicateReview(); await verifyWorkspace(); await verifyOperationProgress(); await verifyOperationRecovery(); await verifyBatchFolderReviewContext(); await verifyBatchFolderPendingControls(); await verifyPhotoViewerFallback(); await verifyPhotoViewerActions(); await verifySharedOriginalOpen(); await verifySharedVideoOpen(); await verifyFilterTransitions();await verifyBrowseSelectionScope(); await verifyWorkspaceBatchLimits(); await verifyWorkspaceSelectionScale(); await verifyFolderTreeReuse(); await verifyBundleReviewFlow(); await verifyBasketControls(); await verifyWallUserControls(); await verifyLargeConfirmation(); await verifyExternalBatchConfirmation(); await verifyCancellablePreviewWait(); await verifyPendingSubmission(); await verifyResultNavigation(); await verifyOrganizedCopyCards(); })().catch(error => {
   console.error(error);
   process.exitCode = 1;
 });

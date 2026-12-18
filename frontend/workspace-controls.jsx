@@ -75,7 +75,7 @@ function Filters({values, choices, saving, actions}) {
 }
 
 // 批量操作针对全部跨页勾选；全选和取消本页全选只计算仍在清单中的可勾选项。
-export function selectionState({selected, chosen, pageItems, handledTrash, mediaIds, mediaAvailable, busy, fileSize}) {
+export function selectionState({selected, chosen, pageItems, handledTrash, mediaIds, mediaAvailable, busy, fileSize, reviewMessage}) {
   const count = selected.size;
   const eligible = pageItems.filter(item => !handledTrash.has(item.path));
   const onPage = eligible.filter(item => selected.has(item.id)).length;
@@ -87,7 +87,7 @@ export function selectionState({selected, chosen, pageItems, handledTrash, media
   const summary = count ? `已勾选 ${count} 项 · ${fileSize(chosen.reduce((n, item) => n + item.bytes, 0))} · 本页 ${onPage} 项（可跨页选择）`
     : '可直接查看或删除文件，也可勾选后批量处理。';
   return {
-    count, all, busy, noState, noPreview, noCopy,
+    count, all, busy, noState, noPreview, noCopy, reviewMessage,
     partial: !all && onPage > 0, noPage: busy || !eligible.length,
     noCompare: locked || count !== 2 || chosen.some(item => item.kind !== '照片'),
     noFolder: locked || count > 200,
@@ -111,6 +111,7 @@ function Toolbar({state, selectedOnly, actions, header}) {
     </span>
     <button id="exit-selected" hidden={!selectedOnly || !!count} disabled={busy}
       onClick={() => actions.change('risk', '')}>退出只看勾选</button>
+    {state.reviewMessage && <span id="review-message" role="status">{state.reviewMessage}</span>}
     <button id="select-all-current" disabled={noPage} onClick={() => actions.page(!all)}>
       {all ? '取消本页全选' : '全选当前页'}
     </button>

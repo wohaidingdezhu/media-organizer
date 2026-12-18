@@ -264,7 +264,7 @@ for(const id of scope.filters)scope.browse[id]='filter';scope.browse['view-mode'
         code = r"""
 const fs=require('fs'),vm=require('vm'),html=fs.readFileSync(process.argv[1],'utf8');
 const nodes=new Map(),$=id=>{if(!nodes.has(id))nodes.set(id,{value:'',textContent:''});return nodes.get(id);};
-const scope={$,browse:{},selected:new Set(['photo','video']),saving:false,operating:false,names:{include:'已纳入'},render:()=>{},error:()=>{},request:async body=>({items:body.ids.map(id=>({id,state:body.state}))})};vm.createContext(scope);
+const scope={$,data:{revision:'first'},browse:{},selected:new Set(['photo','video']),saving:false,operating:false,names:{include:'已纳入'},render:()=>{},error:()=>{},request:async body=>({items:body.ids.map(id=>({id,state:body.state}))})};vm.createContext(scope);
 vm.runInContext(html.slice(html.indexOf('async function save('),html.indexOf('function openEditor(')),scope);
 (async()=>{
 scope.browse.risk='selected';await scope.save('include');if(scope.selected.size!==2||scope.data.items.some(item=>item.state!=='include'))throw Error('batch selection disappeared before copy');
