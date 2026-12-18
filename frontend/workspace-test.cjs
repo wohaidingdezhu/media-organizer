@@ -1011,6 +1011,7 @@ async function verifyTargetEditor() {
       return new Promise((resolve,reject)=>pending.push({payload:JSON.parse(options.body),resolve,reject}));
     };
     edit().click();
+    const staleRow=run('pageItems[0]');
     const target='旅行/自定义.jpg';
     change(dom.window,node('editor-target'),target);
     node('editor-save').click();
@@ -1033,10 +1034,20 @@ async function verifyTargetEditor() {
     assert.deepEqual(Array.from(run('selected')),picks);
     assert.equal(node('risk').value,'selected');
     assert.equal(run('page'),2);
+    // 模拟弹窗关闭时旧行的 React 回调还未替换，不能把旧路径与新版本号一起提交。
+    assert.equal(node('rows').querySelector('.target-path').textContent,target);
+    run('workspaceMediaActions').reset({...staleRow,target_edited:true});
+    assert.equal(pending.length,2,'stale reset must not submit');
+    run('workspaceMediaActions').edit(staleRow);
+    assert.equal(node('editor-target').value,target);
+    node('editor-cancel').click();
     edit().click();
     assert.equal(node('editor-target').value,target);
     node('editor-cancel').click();
     change(dom.window,node('folder'),'照片');
+    await until(()=>edit()?.getAttribute('aria-label').endsWith(' 样例-1.jpg'),'new folder page rendered');
+    run('workspaceMediaActions').edit(staleRow);
+    assert(!node('target-editor').open,'ignore clicks from the previous page');
     node('select-all-current').click();
     assert(run('selected.size')>1);
     const count=run('selected.size');
@@ -1069,6 +1080,7 @@ async function verifyWorkspaceSelectionScale() {
     assert(node('selection').textContent.includes('已勾选 105 项'));
     // 不在“只看勾选”范围时，目录预览也不应触发五万行重新筛选。
     dom.window.eval('render()');
+    await until(()=>node('rows').textContent.includes('generated/0'),'generated first page ready');
     reads=0;
     const fetchForScale=dom.window.fetch;
     dom.window.fetch=async()=>({ok:false,json:async()=>({error:'模拟超时'})});

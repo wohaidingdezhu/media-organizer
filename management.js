@@ -52,7 +52,11 @@ const workspaceMediaActions = {
   trash: item => previewTrashItem(item),
   bundle: item => openBundleReview(item),
   edit: item => openEditor(item),
-  reset: id => changeTarget(id, null),
+  reset(item) {
+    if (pageItems.includes(item) && item.target_edited && !handledTrash.has(item.path)) {
+      return changeTarget(item.id, null);
+    }
+  },
   preview: item => viewPictures([item]),
   removeCandidate: id => mutateBasket('remove', [id]),
   select(item, checked) {
@@ -83,6 +87,7 @@ let updateWorkspaceMedia;
 function renderWorkspaceMedia() {
   if (!updateWorkspaceMedia) updateWorkspaceMedia = mountWorkspaceMedia({table: $('rows'), wall: $('photo-wall')}, workspaceMediaActions);
   updateWorkspaceMedia(pageItems, {
+    revision: data?.revision,
     available: mediaAvailable,
     ids: mediaIds,
     names,

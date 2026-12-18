@@ -246,7 +246,11 @@ function buildFolders(){
   $('folder-note').textContent=folders.length>500?'目录筛选列出前 500 项，其他目录可在搜索框中输入路径查找。':'';
 }
 async function save(state){if(saving||operating||!selected.size)return;const ids=[...selected];saving=true;error();$('notice').textContent='正在保存核对进度…';render();try{data=await request({ids,state});if(browse.risk!=='selected')selected.clear();$('notice').textContent=`已将 ${ids.length} 项设为“${names[state]}”。`;}catch(err){error(err.message);$('notice').textContent='保存失败，勾选项仍保留。';}finally{saving=false;render();}}
-function openEditor(item){targetEditor.open(item,data.revision);}
+function openEditor(item){
+  // 行按钮可能还引用上次渲染的对象。路径与版本必须来自同一份最新清单。
+  const current=pageItems.find(row=>row.id===item.id&&row.path===item.path);
+  if(current&&!handledTrash.has(current.path))targetEditor.open(current,data.revision);
+}
 const targetEditor=mountTargetEditor($('target-editor'),{
   busy:()=>saving||operating,
   save:changeTarget,
