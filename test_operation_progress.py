@@ -48,14 +48,14 @@ vm.runInContext(source.slice(source.indexOf('async function reviewRemaining('),s
   const filters=['search','kind','state','risk','folder','photo-month','source-folder','sort'];
   const skipped=record.planned_items.map(item=>({path:item.path,reason:'已有成功记录'}));
   let requests=0,resets=0,scrolls=0,finish;
-  Object.assign(scope,{data:{},selected:new Set(picks),page:3,filters,render(){},error(){},
+  Object.assign(scope,{data:{},selected:new Set(picks),page:3,filters,browse:{},render(){},error(){},
     wallUsers:{reset(){resets++;}},folderBrowser:{reset(){resets++;}},
     api(route,body){
       check(route==='api/operations/'+record.id+'/remaining'&&body===undefined,'review must only query remaining files');
       requests++;return new Promise(resolve=>{finish=resolve;});
     }});
-  for(const key of filters)$(key).value='original-'+key;
-  $('view-mode').value='wall';$('selection').scrollIntoView=()=>scrolls++;
+  for(const key of filters)scope.browse[key]='original-'+key;
+  scope.browse['view-mode']='wall';$('selection').scrollIntoView=()=>scrolls++;
   const card=scope.operationCard(record),review=()=>control(card,'核对此批次未处理项').onclick();
   const pending=review();
   check(control(card,'正在核对未处理项…').disabled,'waiting action still enabled');
@@ -63,8 +63,8 @@ vm.runInContext(source.slice(source.indexOf('async function reviewRemaining('),s
   check(requests===1,'duplicate request while waiting');
   finish({mode:'trash',ids:[],skipped});await pending;
   check([...scope.selected].join()===picks.join(),'lost 104 cross-page picks on empty result');
-  check(scope.page===3&&$('view-mode').value==='wall'&&!resets&&!scrolls,'empty recovery changed browsing position');
-  check(filters.every(key=>$(key).value==='original-'+key),'empty recovery cleared filters');
+  check(scope.page===3&&scope.browse['view-mode']==='wall'&&!resets&&!scrolls,'empty recovery changed browsing position');
+  check(filters.every(key=>scope.browse[key]==='original-'+key),'empty recovery cleared filters');
   check(!scope.saving&&text(card).includes('已保留当前勾选')&&!text(card).includes('已勾选 0 项'),'missing preservation feedback');
   for(let i=0;i<3;i++)control(card,'下一页跳过原因').onclick();
   check(text(card).includes('source-00199')&&text(card).includes('第 4/4 页'),'last skipped reason unreachable');
@@ -74,7 +74,7 @@ vm.runInContext(source.slice(source.indexOf('async function reviewRemaining('),s
   const retry=review();
   finish({mode:'trash',ids:['photo','video'],skipped:skipped.slice(2)});await retry;
   check(requests===3&&[...scope.selected].join()==='photo,video','retry mixed old and new picks');
-  check(scope.page===0&&$('view-mode').value==='list'&&$('risk').value==='selected'&&resets===2&&scrolls===1,'retry did not show selected files');
+  check(scope.page===0&&scope.browse['view-mode']==='list'&&scope.browse.risk==='selected'&&resets===2&&scrolls===1,'retry did not show selected files');
   check(text(card).includes('第 1/4 页')&&$('notice').textContent.includes('回收站'),'wrong recovery page or trash instructions');
 })().catch(err=>{console.error(err);process.exitCode=1;});
 ''')

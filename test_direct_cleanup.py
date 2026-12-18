@@ -31,7 +31,7 @@ scope.mountDashboardFolders=host=>mountTestView(host,tag=>new E(tag),DashboardFo
 scope.mountDashboardScanStatus=(banner,panel)=>mountTestScanStatus(banner,panel,tag=>new E(tag),node=>nodes.set(node.id,node));
 vm.createContext(scope);
 const management=fs.readFileSync(root+'/management.js','utf8');
-vm.runInContext(management.slice(0,management.indexOf('function bundleReviewIds')),scope);
+vm.runInContext(management.slice(0,management.indexOf('function openBundleReview')),scope);
 vm.runInContext(management.slice(management.indexOf('let executionPage='),management.indexOf("$('copy-files').onclick")),scope);
 function trashButton(item){
  const host=new E(),state={copies:false,compare:false,index:0,total:1,error:'',busy:scope.saving||scope.operating,
@@ -238,12 +238,12 @@ assert(requests.every(call=>call.route==='api/operations/preview'));
  const html=fs.readFileSync(root+'/organization.html','utf8'),start=html.indexOf('function setupSimpleWorkspace()'),end=html.indexOf('setupCleanupEntry();setupSimpleWorkspace();',start);
  E.prototype.append=function(...nodes){for(const node of nodes){if(node.parent)node.parent.children=node.parent.children.filter(n=>n!==node);node.parent=this;this.children.push(node);}};
  E.prototype.prepend=function(...nodes){for(const node of nodes.reverse()){if(node.parent)node.parent.children=node.parent.children.filter(n=>n!==node);node.parent=this;this.children.unshift(node);}};
- const workspace=$('workspace'),quick=new E(),filters=new E(),toolbar=new E(),copy=new E(),basket=new E();filters.classList.add('filters');toolbar.classList.add('toolbar');
+ const workspace=$('workspace'),quick=new E(),filters=new E(),toolbar=new E(),copy=new E(),basket=new E();filters.id='workspace-filters';toolbar.classList.add('toolbar');
  const files=$('list-view'),photos=$('photo-wall'),folder=$('folder-browser'),logs=$('operation-section');
  for(const [id,node]of nodes)node.id=id;logs.append(new E('h2','记录'));workspace.append(quick,filters,toolbar,copy,basket,files,photos,folder,logs);
- Object.assign(scope,{document:{body:new E()},location:{pathname:'/organize.html'}});$('state').value='pending';
+ Object.assign(scope,{document:{body:new E()},location:{pathname:'/organize.html'}});scope.browse={state:'pending'};
  vm.runInContext(html.slice(start,end),scope);scope.setupSimpleWorkspace();
- assert(scope.document.body.classList.contains('simple-workspace'));assert.equal($('state').value,'');assert.equal(files.parent,workspace);assert.equal(toolbar.parent,workspace);assert.equal(folder.parent,workspace);
+ assert(scope.document.body.classList.contains('simple-workspace'));assert.equal(scope.browse.state,'');assert.equal(filters.parent,workspace);assert.equal(files.parent,workspace);assert.equal(toolbar.parent,workspace);assert.equal(folder.parent,workspace);
  const advanced=workspace.children.find(n=>n.id==='advanced-options');assert(advanced);assert(!advanced.open);assert.equal(copy.parent,advanced);assert.equal(basket.parent,advanced);
  assert.equal(workspace.children[0].id,'simple-organize');assert.equal(quick.parent,workspace.children[0]);assert.deepEqual(Array.from(scope.selected),[b.id]);
  advanced.open=true;advanced.events.toggle();assert(scope.document.body.classList.contains('show-advanced'));

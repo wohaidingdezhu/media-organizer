@@ -1,5 +1,7 @@
 import {mountWallUserControls} from './wall-user-controls.jsx';
 import {mountBasketControls} from './basket-controls.jsx';
+import {mountBatchFolder} from './batch-folder.jsx';
+import {mountBundleReview} from './bundle-review.jsx';
 import {mountPictureViewer} from './picture-viewer.jsx';
 import {mountOperationCard} from './operation-card.jsx';
 import {mountExecutionControls} from './execution-controls.jsx';
@@ -22,6 +24,9 @@ import {mountDuplicateReview} from './duplicate-review.jsx';
 
 import {mountStoragePanel} from './storage-panel.jsx';
 
+import {mountQuickSettings} from './quick-settings.jsx';
+import {mountTargetEditor} from './target-editor.jsx';
+import {mountWorkspaceControls} from './workspace-controls.jsx';
 import {mountWorkspaceMedia} from './workspace-media.jsx';
 
 import {mountUserWorkspace} from './user-workspace.jsx';
@@ -32,6 +37,9 @@ globalThis.mountCenterReview = mountCenterReview;
 globalThis.mountCenterGallery = mountCenterGallery;
 globalThis.createManagementFolderBrowser = createManagementFolderBrowser;
 globalThis.mountUserWorkspace = mountUserWorkspace;
+globalThis.mountQuickSettings = mountQuickSettings;
+globalThis.mountTargetEditor = mountTargetEditor;
+globalThis.mountWorkspaceControls = mountWorkspaceControls;
 globalThis.mountWorkspaceMedia = mountWorkspaceMedia;
 globalThis.mountStoragePanel = mountStoragePanel;
 globalThis.mountDuplicateReview = mountDuplicateReview;
@@ -53,6 +61,8 @@ globalThis.mountExecutionControls = mountExecutionControls;
 
 globalThis.mountOperationCard = mountOperationCard;
 
+globalThis.mountBatchFolder = mountBatchFolder;
+globalThis.mountBundleReview = mountBundleReview;
 globalThis.mountPictureViewer = mountPictureViewer;
 
 globalThis.mountBasketControls = mountBasketControls;

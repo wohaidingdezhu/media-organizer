@@ -11,6 +11,7 @@ import unittest
 from unittest import mock
 from urllib.parse import urlsplit
 
+from desktop_smoke import check_workspace_assets
 import file_operations
 import library_server
 from media_actions import MediaActions, file_signature, media_id
@@ -225,9 +226,7 @@ class ManagementUpgradeTests(unittest.TestCase):
         server, prefix = self.server()
         headers, body = request(server, prefix+'photos.html')
         self.assertIn('200', headers)
-        self.assertNotIn(b'@@MANAGEMENT', body)
-        self.assertIn(b'function sortManagementItems', body)
-        self.assertIn('批量调整分类目录'.encode(), body)
+        check_workspace_assets(body)
         script = body.decode('utf-8').split('<script>', 1)[1].split('</script>', 1)[0]
         self.node("new(require('vm').Script)(JSON.parse(require('fs').readFileSync(0,'utf8')));", script)
 
@@ -237,7 +236,7 @@ const fs=require('fs'),vm=require('vm'),b=require(process.argv[2]);
 class Element{constructor(tag='div',text=''){this.tagName=tag.toUpperCase();this.textContent=text;this.children=[];this.attributes={};this.events={};this.value='';this.open=false;}append(...children){this.children.push(...children);}replaceChildren(...children){this.children=children;}setAttribute(key,value){this.attributes[key]=value;}getAttribute(key){return this.attributes[key];}addEventListener(name,handler){this.events[name]=handler;}showModal(){this.open=true;}close(){this.open=false;if(this.events.close)this.events.close();}focus(){}querySelectorAll(tag){return this.children.flatMap(child=>[...(child.tagName===tag.toUpperCase()?[child]:[]),...child.querySelectorAll(tag)]);}}
 const nodes=new Map(),$=id=>{if(!nodes.has(id))nodes.set(id,new Element());return nodes.get(id);};
 const visible=Array.from({length:65},(_,n)=>({id:String(n),kind:n===50?'视频':'照片',name:'photo'+n+'.png',path:'C:\\photos\\photo'+n+'.png',bytes:1}));
-const scope={$,make:(tag,cls,text)=>new Element(tag,text||''),photos:new Map(),mediaAvailable:true,mediaIds:Object.fromEntries(visible.map(item=>[item.path,item.id])),visible,data:{items:visible},selected:new Set(['0']),saving:false,operating:false,handledTrash:new Set([visible[64].path]),bundleReviewInfo:null,bundleReviewAnchor:null,bundleReviewRevision:0,pictureSequence:[],pictureIndex:0,pictureCompare:false,folderPreview:null,folderIds:[],fileSize:n=>String(n),filters:['search','kind','state','risk','folder','photo-month','source-folder','sort'],render:()=>{},wallUsers:{reset(){scope.userFilter='';}},folderBrowser:{reset(){scope.folderReset=true;}},photoBrowseSequence:b.photoBrowseSequence};vm.createContext(scope);
+const scope={$,browse:{},make:(tag,cls,text)=>new Element(tag,text||''),photos:new Map(),mediaAvailable:true,mediaIds:Object.fromEntries(visible.map(item=>[item.path,item.id])),visible,data:{items:visible},selected:new Set(['0']),saving:false,operating:false,handledTrash:new Set([visible[64].path]),bundleReviewInfo:null,bundleReviewAnchor:null,bundleReviewRevision:0,pictureSequence:[],pictureIndex:0,pictureCompare:false,folderPreview:null,folderIds:[],fileSize:n=>String(n),filters:['search','kind','state','risk','folder','photo-month','source-folder','sort'],render:()=>{},wallUsers:{reset(){scope.userFilter='';}},folderBrowser:{reset(){scope.folderReset=true;}},photoBrowseSequence:b.photoBrowseSequence};vm.createContext(scope);
 const {mountTestPictureViewer}=require(require('path').join(require('path').dirname(process.argv[1]),'frontend/view-test-dom.cjs'));
 scope.mountPictureViewer=(host,actions)=>mountTestPictureViewer(host,actions,tag=>new Element(tag),node=>nodes.set(node.id,node));
 const code=fs.readFileSync(process.argv[1],'utf8');vm.runInContext(code.slice(0,code.indexOf('function optionsFor')),scope);
@@ -249,28 +248,12 @@ scope.viewPictures([visible[0]]);if(!$('picture-previous').disabled)throw Error(
 scope.viewPictures([visible[64]]);if(!$('picture-next').disabled||!$('picture-body').querySelectorAll('button')[0].disabled)throw Error('last/trashed action guard failed');
 scope.viewPictures([visible[0],visible[1]]);if(!$('picture-next').hidden||!$('picture-previous').hidden)throw Error('comparison has navigation');scope.turnPicture(1);if(scope.pictureIndex!==0)throw Error('comparison changed');
 if([...scope.selected].join()!=='0')throw Error('browsing changed selection');
-for(const id of scope.filters)$(id).value='filter';$('view-mode').value='wall';scope.page=3;scope.userFilter='张三';$('reset-filters').onclick();if(scope.userFilter||!scope.folderReset)throw Error('browse filters not reset');if(scope.page!==0||scope.selected.size||$('kind').value!=='照片'||$('search').value)throw Error('reset did not preserve photo wall');
+for(const id of scope.filters)scope.browse[id]='filter';scope.browse['view-mode']='wall';scope.page=3;scope.userFilter='张三';scope.resetBrowseFilters();if(scope.userFilter||!scope.folderReset)throw Error('browse filters not reset');if(scope.page!==0||scope.selected.size||scope.browse.kind!=='照片'||scope.browse.search)throw Error('reset did not preserve photo wall');
 """
         self.node(code, None, 'management.js', 'management_browse.js')
 
     def test_batch_dialog_requires_current_preview_and_shows_changed_items_after_save(self):
-        code = r"""
-const fs=require('fs'),vm=require('vm'),b=require(process.argv[2]);
-class Element{constructor(tag='div',text=''){this.tagName=tag.toUpperCase();this.textContent=text;this.children=[];this.attributes={};this.events={};this.value='';this.open=false;}append(...children){this.children.push(...children);}replaceChildren(...children){this.children=children;}setAttribute(key,value){this.attributes[key]=value;}getAttribute(key){return this.attributes[key];}addEventListener(name,handler){this.events[name]=handler;}showModal(){this.open=true;}close(){this.open=false;}focus(){}querySelectorAll(){return [];}}
-const nodes=new Map(),$=id=>{if(!nodes.has(id))nodes.set(id,new Element());return nodes.get(id);};
-const scope={$,make:(tag,cls,text)=>new Element(tag,text||''),photos:new Map(),mediaIds:{},visible:[],data:{items:[{id:'1',path:'source/photo.png',suggested_path:'old/photo.png',selectable:true}]},selected:new Set(['1']),saving:false,operating:false,handledTrash:new Set(),bundleReviewInfo:null,bundleReviewAnchor:null,bundleReviewRevision:0,pictureSequence:[],pictureIndex:0,pictureCompare:false,folderPreview:null,folderIds:[],filters:['search','kind','state','risk','folder','photo-month','source-folder','sort'],wallUsers:{reset(){}},folderBrowser:{reset(){}},render:()=>scope.syncBrowseControls(),folderOf:()=> 'old',buildFolders:()=>{},managementItemsFor:b.managementItemsFor,photoBrowseSequence:b.photoBrowseSequence};vm.createContext(scope);
-const {mountTestPictureViewer}=require(require('path').join(require('path').dirname(process.argv[1]),'frontend/view-test-dom.cjs'));
-scope.mountPictureViewer=(host,actions)=>mountTestPictureViewer(host,actions,tag=>new Element(tag),node=>nodes.set(node.id,node));
-const code=fs.readFileSync(process.argv[1],'utf8');vm.runInContext(code.slice(0,code.indexOf('function optionsFor')),scope);
-(async()=>{
-let writes=0;scope.request=async payload=>{if(payload.action==='folder-apply'){writes++;return scope.data;}return {folder:payload.folder,revision:'revision',items:[{path:'source/photo.png',before:'old/photo.png',after:'new/photo.png',changed:true}],changed_count:1,reset_count:1};};
-$('batch-folder').onclick();$('batch-folder-input').value='new';await $('batch-folder-preview').onclick();if($('batch-folder-save').disabled)throw Error('preview cannot confirm');
-$('batch-folder-input').value='changed after preview';$('batch-folder-input').oninput();await $('batch-folder-save').onclick();if(writes||!$('batch-folder-save').disabled)throw Error('edited directory reused old preview');
-await $('batch-folder-preview').onclick();await $('batch-folder-save').onclick();if(writes!==1||$('batch-folder-dialog').open||$('risk').value!=='selected'||$('state').value||scope.selected.size!==1)throw Error('saved items hidden or unselected');
-$('batch-folder').onclick();await $('batch-folder-preview').onclick();scope.request=async()=>{throw Error('整理计划已变化');};await $('batch-folder-save').onclick();if(!$('batch-folder-save').disabled||!$('batch-folder-error').textContent.includes('计划已变化'))throw Error('stale preview remains confirmable');
-})().catch(error=>{console.error(error);process.exitCode=1;});
-"""
-        self.node(code, None, 'management.js', 'management_browse.js')
+        self.node("require(process.argv[1])", None, 'frontend/batch-folder-test.cjs')
 
     def test_report_time_validation_keeps_zero_and_rejects_malformed_legacy_values(self):
         for value, expected in ((0, 0), (1.5, 1.5), (True, None), ('yesterday', None), (float('inf'), None), (10**500, None)):
@@ -281,11 +264,11 @@ $('batch-folder').onclick();await $('batch-folder-preview').onclick();scope.requ
         code = r"""
 const fs=require('fs'),vm=require('vm'),html=fs.readFileSync(process.argv[1],'utf8');
 const nodes=new Map(),$=id=>{if(!nodes.has(id))nodes.set(id,{value:'',textContent:''});return nodes.get(id);};
-const scope={$,selected:new Set(['photo','video']),saving:false,operating:false,names:{include:'已纳入'},render:()=>{},error:()=>{},request:async body=>({items:body.ids.map(id=>({id,state:body.state}))})};vm.createContext(scope);
+const scope={$,data:{revision:'first'},browse:{},selected:new Set(['photo','video']),saving:false,operating:false,names:{include:'已纳入'},render:()=>{},error:()=>{},request:async body=>({items:body.ids.map(id=>({id,state:body.state}))})};vm.createContext(scope);
 vm.runInContext(html.slice(html.indexOf('async function save('),html.indexOf('function openEditor(')),scope);
 (async()=>{
-$('risk').value='selected';await scope.save('include');if(scope.selected.size!==2||scope.data.items.some(item=>item.state!=='include'))throw Error('batch selection disappeared before copy');
-$('risk').value='';await scope.save('include');if(scope.selected.size)throw Error('ordinary filter keeps hidden selection');
+scope.browse.risk='selected';await scope.save('include');if(scope.selected.size!==2||scope.data.items.some(item=>item.state!=='include'))throw Error('batch selection disappeared before copy');
+scope.browse.risk='';await scope.save('include');if(scope.selected.size)throw Error('ordinary filter keeps hidden selection');
 })().catch(error=>{console.error(error);process.exitCode=1;});
 """
         self.node(code, None, 'organization.html')

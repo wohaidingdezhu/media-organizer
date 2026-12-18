@@ -22,6 +22,19 @@ function managementItemsFor(items, ids, {reportOrder = false} = {}) {
   return reportOrder ? result.sort((a,b)=>a.position-b.position).map(entry=>entry.item) : result;
 }
 
+// 使用两份清单各自的索引核对跨页勾选，缺失或重复的标识不能继续用于批量操作。
+function unchangedReviewIds(before, after, selected, handledTrash) {
+  const next = new Map(managementItemsFor(after, selected).map(item => [item.id, item]));
+  const kept = new Set();
+  for (const item of managementItemsFor(before, selected)) {
+    const current = next.get(item.id);
+    if (current && current.path === item.path && !handledTrash.has(item.path) &&
+        current.state === item.state && current.suggested_path === item.suggested_path &&
+        current.selectable === item.selectable) kept.add(item.id);
+  }
+  return kept;
+}
+
 const compareManagementNames = new Intl.Collator('zh-CN', {numeric: true}).compare;
 
 // Report-only sorting shared by the file list and photo wall.

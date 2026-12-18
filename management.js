@@ -11,95 +11,39 @@ async function previewTrashItem(item){
   const result=await previewOperation('trash',false,false,false,[item.id]);
   if(result?.error&&session===pictureSession&&!$('execution').open&&$('picture-viewer').open)setPictureError(result.error);
 }
-let pendingBundleSelection=null;
-function bundleReviewIds(info=bundleReviewInfo){return info?.media_ids||info?.photo_ids||[];}
-function bundleReviewKind(info=bundleReviewInfo){return info?.media_kind||'照片';}
-function selectableBundleMedia(report){
-  if(!bundleReviewInfo||!Array.isArray(report?.items)||bundleReviewInfo.restored_snapshot)return [];
-  const members=bundleReviewIds();
-  if(!members.length||members.length>200)return [];
-  const ids=new Set(members);
-  if(ids.size!==members.length)return [];
-  const items=managementItemsFor(report.items,ids,{reportOrder:true});
-  return items.length===ids.size&&items.every(item=>item.kind===bundleReviewKind()&&
-    mediaIds[item.path]===item.id&&!handledTrash.has(item.path))?items:[];
+
+// 页面只提供数据和回写入口。弹窗组件与请求状态都在 frontend/bundle-review* 中。
+let bundleReview;
+function openBundleReview(item){
+  if(!bundleReview){
+    bundleReview=mountBundleReview($('bundle-review-dialog'),{
+      snapshot:()=>({report:data,mediaIds,handledTrash,saving,operating}),
+      lookup:managementItemsFor,
+      readAudit:route=>api(route),
+      readPlan:()=>request(),
+      setBusy(value){saving=value;render();},
+      apply:applyBundleSelection,
+      formatSize:fileSize,
+      names,
+    });
+  }
+  return bundleReview.open(item);
 }
-function syncBundleReviewControls(){
-  const button=$('bundle-review-select');
-  button.disabled=saving||operating||!selectableBundleMedia(data).length;
-  const video=bundleReviewKind()==='视频';
-  button.textContent=pendingBundleSelection!==null?'核对中…':bundleReviewInfo?
-    `勾选本组${video?'视频':'照片'}（${bundleReviewIds().length} ${video?'项':'张'}）`:'勾选本组媒体';
+
+function applyBundleSelection(report,items,kind){
+  data=report;
+  selected=new Set(items.map(item=>item.id));
+  buildFolders();
+  // 清掉旧筛选，避免勾选成功后仍看不到跨目录的组员。
+  for(const id of filters)browse[id]='';
+  wallUsers.reset();
+  browse.kind=kind;
+  browse.risk='selected';
+  if(kind==='视频')browse['view-mode']='list';
+  page=0;
+  $('notice').textContent=`已勾选本组 ${items.length} 项${kind}，替换之前的勾选。请核对归属与分类目录，再纳入计划。附属文件须另行整组预览确认。`;
 }
-function currentBundleReview(revision){
-  return revision===bundleReviewRevision&&$('bundle-review-dialog').open;
-}
-// Closing a read-only check releases its lock. A late response cannot release
-// a subsequent check's lock or replace the selection in another dialog.
-function finishBundleSelection(revision){
-  if(pendingBundleSelection!==revision)return;
-  pendingBundleSelection=null;
-  saving=false;
-  render();
-  syncBundleReviewControls();
-}
-async function openBundleReview(item){
-  const revision=++bundleReviewRevision;bundleReviewInfo=null;bundleReviewAnchor=item;
-  $('bundle-review-title').textContent=(item.kind==='视频'?'影片整组核对':'照片配套文件核对')+' · '+item.name;$('bundle-review-summary').textContent='正在读取扫描记录和分类计划…';$('bundle-review-message').textContent='';$('bundle-review-items').replaceChildren();$('bundle-review-error').hidden=true;$('bundle-review-retry').hidden=true;syncBundleReviewControls();
-  if(!$('bundle-review-dialog').open)$('bundle-review-dialog').showModal();
-  try{
-    const result=await api((item.kind==='视频'?'api/movie-bundles/':'api/photo-bundles/')+item.id);if(!currentBundleReview(revision))return;bundleReviewInfo=result;
-    if(result.media_kind==='视频')$('bundle-review-title').textContent='影片整组核对 · '+result.title+(result.edition?' · '+result.edition:'');
-    $('bundle-review-summary').textContent=Object.entries(result.counts).map(([label,count])=>label+' '+count).join(' · ')+` · 未明确关联 ${result.skipped.length} 项`;$('bundle-review-message').textContent=result.message;
-    if(result.media_kind==='视频')$('bundle-review-items').append(make('li','muted','整组复制时，字幕、封面和剧照沿用本组视频的分类目录，保留原名与 extrafanart 子目录；下列附件分类计划仅用于独立处理，不会因整组复制而修改。'));
-    if(result.restored_snapshot)$('bundle-review-items').append(make('li','warning','这是恢复的历史快照，只能核对记录；重新扫描后才能勾选并操作原文件。'));
-    if(result.identity_missing)$('bundle-review-items').append(make('li','warning',`${result.identity_missing} 项缺少扫描身份记录；整组复制前需要重新扫描。`));
-    if(result.missing?.length)$('bundle-review-items').append(make('li','muted','未发现：'+result.missing.join('、')+'。这些附件为可选资料，缺少不表示影片损坏。'));
-    if(item.kind==='照片'&&result.items.length===1&&!result.skipped.length)$('bundle-review-items').append(make('li','muted','本次扫描未发现配套文件；只表示清单中没有记录，不代表照片损坏。'));
-    for(const file of result.items){const row=make('li');row.append(make('strong','',file.label+' · '+fileSize(file.bytes)),make('div','path',file.path));if(file.plan){row.append(make('p','minor','分类计划：'+(names[file.plan.state]||file.plan.state)),make('div','path',file.plan.target||'暂无分类建议'));if(file.plan.blocked_reason)row.append(make('p','warning',file.plan.blocked_reason));}else row.append(make('p','minor','附属文件：整组复制时沿用本组媒体的目录，保留原名。'));$('bundle-review-items').append(row);}
-    for(const file of result.skipped){const row=make('li','warning');row.append(make('strong','','未自动关联：'+file.reason),make('div','path',file.path));$('bundle-review-items').append(row);}
-    syncBundleReviewControls();
-  if(typeof syncExecutionControls==='function')syncExecutionControls();
-  for(const id of ['quick-choose','quick-preview','quick-destination','quick-save-settings','quick-all-batches','quick-correct'])$(id).disabled=saving||operating;
-  }catch(err){if(!currentBundleReview(revision))return;$('bundle-review-summary').textContent='配套清单未读取，请重试。';$('bundle-review-error').textContent=err.message;$('bundle-review-error').hidden=false;$('bundle-review-retry').hidden=false;}
-}
-$('bundle-review-close').onclick=()=>$('bundle-review-dialog').close();
-$('bundle-review-dialog').addEventListener('close',()=>{
-  if($('bundle-review-dialog').open)return;
-  const revision=bundleReviewRevision++;
-  bundleReviewInfo=null;
-  bundleReviewAnchor=null;
-  finishBundleSelection(revision);
-  syncBundleReviewControls();
-});
-$('bundle-review-retry').onclick=()=>bundleReviewAnchor?openBundleReview(bundleReviewAnchor):undefined;
-$('bundle-review-select').onclick=async()=>{
-  if(saving||operating||!$('bundle-review-dialog').open||!selectableBundleMedia(data).length)return;
-  const info=bundleReviewInfo,revision=bundleReviewRevision;
-  pendingBundleSelection=revision;
-  saving=true;
-  $('bundle-review-error').hidden=true;
-  syncBundleReviewControls();
-  render();
-  try{
-    if(info.media_kind==='视频'){
-      const current=await api('api/movie-bundles/'+bundleReviewAnchor.id);
-      if(!currentBundleReview(revision))return;
-      if(current.restored_snapshot||current.grouping_revision!==info.grouping_revision||
-        current.group_key!==info.group_key||JSON.stringify(bundleReviewIds(current))!==JSON.stringify(bundleReviewIds(info))){
-        throw new Error('影片分组已变化，请关闭后重新核对本组。');
-      }
-    }
-    const latest=await request();
-    if(!currentBundleReview(revision))return;
-    if(operating)throw new Error('有文件操作正在执行，请完成后再勾选。');
-    const items=selectableBundleMedia(latest);
-    if(!items.length)throw new Error('最新清单中无法核对本组全部媒体，已保留原清单和勾选。请重新核对或扫描。');
-    data=latest;
-    selected=new Set(items.map(item=>item.id));buildFolders();for(const id of filters)$(id).value='';wallUsers.reset();$('kind').value=bundleReviewKind(info);$('risk').value='selected';if(info.media_kind==='视频')$('view-mode').value='list';page=0;$('bundle-review-dialog').close();$('notice').textContent=`已勾选本组 ${bundleReviewIds(info).length} 项${info.media_kind==='视频'?'视频':'照片'}，替换之前的勾选。请核对归属与分类目录，再纳入计划；附属文件须另行整组预览确认。`;
-  }catch(err){if(currentBundleReview(revision)){$('bundle-review-error').textContent=err.message;$('bundle-review-error').hidden=false;}}
-  finally{finishBundleSelection(revision);}
-};
+
 function photoPreviewSource(id){const preview=photos.get(id)?.preview;return /^previews\/[A-Za-z0-9_-]+\.png$/.test(preview||'')?preview:'';}
 const workspaceMediaActions = {
   formatSize: bytes => fileSize(bytes),
@@ -108,7 +52,11 @@ const workspaceMediaActions = {
   trash: item => previewTrashItem(item),
   bundle: item => openBundleReview(item),
   edit: item => openEditor(item),
-  reset: id => changeTarget(id, null),
+  reset(item) {
+    if (pageItems.includes(item) && item.target_edited && !handledTrash.has(item.path)) {
+      return changeTarget(item.id, null);
+    }
+  },
   preview: item => viewPictures([item]),
   removeCandidate: id => mutateBasket('remove', [id]),
   select(item, checked) {
@@ -119,7 +67,7 @@ const workspaceMediaActions = {
   },
 };
 function refreshWorkspaceSelection() {
-  if ($('risk').value === 'selected') {
+  if (browse.risk === 'selected') {
     render();
     return;
   }
@@ -139,6 +87,7 @@ let updateWorkspaceMedia;
 function renderWorkspaceMedia() {
   if (!updateWorkspaceMedia) updateWorkspaceMedia = mountWorkspaceMedia({table: $('rows'), wall: $('photo-wall')}, workspaceMediaActions);
   updateWorkspaceMedia(pageItems, {
+    revision: data?.revision,
     available: mediaAvailable,
     ids: mediaIds,
     names,
@@ -151,7 +100,7 @@ function renderWorkspaceMedia() {
     busy: saving || operating,
     opening: new Map(mediaOpenPending),
     saving,
-  }, $('view-mode').value === 'wall');
+  }, browse['view-mode'] === 'wall');
 }
 function viewPictures(items,{copies=false,sequence=visible}={}){
   if(!items.length)return;pictureSession++;pictureFailures.clear();pictureCopies=copies;pictureCompare=!copies&&items.length===2;
@@ -198,78 +147,113 @@ function renderPictureViewer(preserveError=false){
   syncPictureViewer();
 }
 function turnPicture(step){if(pictureCompare)return;const next=pictureIndex+step;if(next<0||next>=pictureSequence.length)return;pictureIndex=next;pictureSession++;renderPictureViewer();}
-function syncBrowseFilterSummary(){
-  const summary=$('browse-options-summary');if(!summary)return;
-  const count=['sort','photo-month','source-folder'].filter(id=>$(id).value).length;
-  summary.textContent=count?`筛选与排序（${count} 项生效）`:'筛选与排序';
-}
 function syncBrowseControls(){
-  syncBrowseFilterSummary();
-  syncBundleReviewControls();
+  bundleReview?.refresh();
   if(typeof syncExecutionControls==='function')syncExecutionControls();
-  for(const id of ['quick-choose','quick-preview','quick-destination','quick-save-settings','quick-all-batches','quick-correct'])$(id).disabled=saving||operating;
   if(typeof syncOrganizedCards==='function')syncOrganizedCards();
   if(typeof syncQuickIssueControls==='function')syncQuickIssueControls();
-  $('reset-filters').disabled=saving;
-  $('batch-folder-preview').textContent=folderPending==='preview'?'正在核对…':'预览分类调整';
-  $('batch-folder-save').textContent=folderPending==='save'?'正在保存…':'确认保存计划';
-  $('batch-folder-save').disabled=saving||operating||!folderPreview||!folderPreview.changed_count;
+  batchFolder?.refresh();
   if(pictureView)syncPictureViewer();
 }
 $('picture-viewer').addEventListener('keydown',event=>{if(pictureCompare||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||['INPUT','TEXTAREA','SELECT'].includes(event.target.tagName))return;if(event.key==='ArrowLeft'||event.key==='ArrowRight'){event.preventDefault();turnPicture(event.key==='ArrowLeft'?-1:1);}});
 $('picture-viewer').addEventListener('close',()=>{pictureSession++;pictureSequence=[];pictureIndex=0;pictureCopies=false;pictureCompare=false;pictureFailures.clear();setPictureError('');});
-$('reset-filters').onclick=()=>{if(saving)return;for(const id of filters)$(id).value='';wallUsers.reset();folderBrowser.reset();if($('view-mode').value==='wall')$('kind').value='照片';page=0;selected.clear();$('notice').textContent='已重置筛选，勾选项已清空。';render();};
-let folderPending='';
-function clearFolderPreview(){folderPreview=null;$('batch-folder-items').replaceChildren();$('batch-folder-summary').textContent='';$('batch-folder-save').disabled=true;}
-function folderError(message){$('batch-folder-error').textContent=message||'';$('batch-folder-error').hidden=!message;}
-$('batch-folder').onclick=()=>{
+function resetBrowseFilters(){
+  if(saving)return;
+  for(const id of filters)browse[id]='';
+  wallUsers.reset();
+  folderBrowser.reset();
+  if(browse['view-mode']==='wall')browse.kind='照片';
+  page=0;
+  selected.clear();
+  $('notice').textContent='已重置筛选，勾选项已清空。';
+  render();
+}
+let batchFolder;
+function openBatchFolder(){
   if(saving||operating||!selected.size||selected.size>200)return;
-  const chosen=managementItemsFor(data.items,selected);
-  if(chosen.length!==selected.size)return;
-  folderIds=[...selected];
-  clearFolderPreview();
-  folderError();
-  const folders=new Set(chosen.map(folderOf));
-  $('batch-folder-input').value=folders.size===1&&chosen.every(item=>item.selectable)?[...folders][0]:'';
-  $('batch-folder-dialog').showModal();
-  $('batch-folder-input').focus();
-};
-$('batch-folder-input').oninput=()=>{clearFolderPreview();folderError();};
-$('batch-folder-preview').onclick=async()=>{if(saving||operating)return;clearFolderPreview();folderError();folderPending='preview';$('batch-folder-summary').textContent=`正在核对 ${folderIds.length} 项分类调整，请稍候…`;saving=true;render();try{folderPreview=await request({action:'folder-preview',ids:folderIds,folder:$('batch-folder-input').value});$('batch-folder-summary').textContent=`${folderPreview.items.length} 项 · ${folderPreview.changed_count} 项位置变化 · ${folderPreview.reset_count} 项需重新核对；尚未保存`;
-  for(const item of folderPreview.items){const row=make('li');row.append(make('div','path',item.path),make('div','path',item.before+' → '+item.after),make('p','minor',item.changed?'位置变化，保存后为待核对':'位置未变，保留当前状态'));$('batch-folder-items').append(row);}
-}catch(err){$('batch-folder-summary').textContent='核对未完成，勾选和目录输入已保留，可重试。';folderError(err.message);}finally{folderPending='';saving=false;render();}};
-$('batch-folder-save').onclick=async()=>{if(saving||operating||!folderPreview||!folderPreview.changed_count)return;const preview=folderPreview;folderPending='save';$('batch-folder-summary').textContent=`正在保存 ${folderIds.length} 项分类计划，请稍候…`;saving=true;folderError();render();try{data=await request({action:'folder-apply',ids:folderIds,folder:preview.folder,revision:preview.revision});selected=new Set(folderIds);buildFolders();wallUsers.reset();folderBrowser.reset();for(const id of filters)$(id).value='';$('risk').value='selected';if($('view-mode').value==='wall')$('kind').value='照片';page=0;$('batch-folder-dialog').close();$('notice').textContent=`已保存 ${preview.changed_count} 项分类调整。请核对并纳入计划，再预览复制；原件不变。`;}
-catch(err){clearFolderPreview();folderError(err.message+'；请取消后读取最新进度，再重新预览。');}finally{folderPending='';saving=false;render();}};
-$('batch-folder-cancel').onclick=()=>{if(saving||operating)return;$('batch-folder-dialog').close();clearFolderPreview();};
-$('batch-folder-dialog').addEventListener('cancel',event=>{if(saving)event.preventDefault();});
-$('select-all-current').onclick=()=>setPageSelection(!$('select-page').checked);
-$('compare').onclick=()=>{
+  const items=managementItemsFor(data.items,selected);
+  if(items.length!==selected.size)return;
+  if(!batchFolder){
+    batchFolder=mountBatchFolder($('batch-folder-dialog'),{
+      busy:()=>saving||operating,
+      matches(items){
+        if(!data||items.length!==selected.size)return false;
+        const current=managementItemsFor(data.items,selected);
+        return current.length===items.length&&items.every((item,i)=>
+          item.id===current[i].id&&item.path===current[i].path&&!handledTrash.has(item.path));
+      },
+      setBusy(value){saving=value;render();},
+      request:(body,signal)=>request(body,signal),
+      apply:applyFolderPlan,
+    });
+  }
+  // “根目录”是筛选标签，不能把它当成计划中的真实目录名。
+  const folders=new Set(items.map(item=>item.selectable
+    ? item.suggested_path.slice(0,Math.max(0,item.suggested_path.lastIndexOf('/'))) : ''));
+  batchFolder.open(items,folders.size===1?[...folders][0]:'');
+}
+
+function applyFolderPlan(report,ids,changed){
+  data=report;
+  selected=new Set(ids);
+  buildFolders();
+  wallUsers.reset();
+  folderBrowser.reset();
+  for(const id of filters)browse[id]='';
+  browse.risk='selected';
+  if(browse['view-mode']==='wall')browse.kind='照片';
+  page=0;
+  $('notice').textContent=`已保存 ${changed} 项分类调整。请核对并纳入计划，再预览复制；原件不变。`;
+}
+function compareSelected(){
   if(saving||operating||selected.size!==2)return;
   const pair=managementItemsFor(data.items,selected,{reportOrder:true});
   if(pair.length===2&&pair.every(item=>item.kind==='照片'))viewPictures(pair);
-};
+}
 function clearSelectionForScope(){
   selected.clear();
-  if($('risk').value==='selected'){
-    $('risk').value='';
+  if(browse.risk==='selected'){
+    browse.risk='';
     $('notice').textContent='筛选范围已改变，已清空勾选并退出“只看当前勾选”。';
   }
 }
-$('view-mode').onchange=()=>{
-  if(saving)return;
-  if($('view-mode').value==='wall'&&$('kind').value!=='照片'){
-    $('kind').value='照片';
-    clearSelectionForScope();
+function workspaceQuery(text){
+  return text.trim().toLocaleLowerCase();
+}
+function changeBrowseFilter(id,value){
+  if(saving||browse[id]===value)return;
+  // 用户可能只是在编辑空格或大小写。保持输入框原文，避免清空勾选和重新扫描列表。
+  if(id==='search'&&workspaceQuery(value)===workspaceQuery(browse.search)){
+    browse.search=value;
+    workspaceControls.filters(browse,choices,saving);
+    return;
   }
+  browse[id]=value;
   page=0;
-  render();
-};
-function optionsFor(id,values,label){$(id).replaceChildren();const all=make('option','',label);all.value='';$(id).append(all);for(const value of [...new Set(values)].filter(Boolean).sort().slice(0,1000)){const option=make('option','',value);option.value=value;$(id).append(option);}}
+  // 只切换布局或排序时，保留跨页勾选。照片墙不能隐藏仍被勾选的视频。
+  if(id==='view-mode'){
+    if(value==='wall'&&browse.kind!=='照片'){
+      browse.kind='照片';
+      clearSelectionForScope();
+    }
+  }else{
+    if(id==='kind'&&value!=='照片'){
+      browse['view-mode']='list';
+      browse['photo-month']='';
+    }
+    if(id==='risk'&&['copied','trashed','selected','basket'].includes(value))browse.state='';
+    if(id!=='sort'&&!(id==='risk'&&value==='selected'))clearSelectionForScope();
+  }
+  render(id);
+}
+function optionsFor(values,label){
+  const limited=[...values].filter(Boolean).sort().slice(0,1000);
+  return [['',label],...limited.map(value=>[value,value])];
+}
 async function api(route,body){const response=await fetch(route,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});const result=await response.json();if(!response.ok)throw new Error(result.error||'请求失败');return result;}
 async function checkDisks(){try{const result=await api('api/roots');$('disk-status').replaceChildren();for(const root of result.roots)$('disk-status').append(make('p','',`${root.status==='available'?'来源可访问':'来源不可访问（磁盘未连接、文件夹移走或权限问题）'}：${root.path}`));}catch(err){$('disk-status').textContent=err.message;}}
 $('check-disks').onclick=checkDisks;
-async function loadExtras(){const results=await Promise.allSettled([api('api/photos'),api('api/changes')]);if(results[0].status==='fulfilled'){const items=results[0].value.items;photos=new Map(items.map(item=>[item.id,item]));optionsFor('photo-month',items.map(item=>item.month),'全部照片年月');render();renderOrganizedResults();if($('picture-viewer').open)renderPictureViewer(true);}else error('照片清单读取失败：'+results[0].reason.message);if(results[1].status==='fulfilled'){const result=results[1].value;const labels={added:'新增',changed:'发生变化',absent:'本次未扫描到'};$('changes-list').replaceChildren();$('changes-list').append(make('p','',result.message||`对比 ${result.previous_created_at}：新增 ${result.counts.added} · 变化 ${result.counts.changed} · 本次未扫描到 ${result.counts.absent}`));for(const item of result.items.slice(0,200))$('changes-list').append(make('p','path',labels[item.state]+'：'+item.path));if(result.items.length>200)$('changes-list').append(make('p','','仅展示前 200 项。'));}else $('changes-list').textContent='比较失败：'+results[1].reason.message;checkDisks();refreshOperations();refreshBasket();}
-const oldBuildFolders=buildFolders;buildFolders=function(){oldBuildFolders();optionsFor('source-folder',data.items.map(item=>item.source_folder),'全部原文件夹');};
+async function loadExtras(){const results=await Promise.allSettled([api('api/photos'),api('api/changes')]);if(results[0].status==='fulfilled'){const items=results[0].value.items;photos=new Map(items.map(item=>[item.id,item]));choices.month=optionsFor(new Set(items.map(item=>item.month)),'全部照片年月');render();renderOrganizedResults();if($('picture-viewer').open)renderPictureViewer(true);}else error('照片清单读取失败：'+results[0].reason.message);if(results[1].status==='fulfilled'){const result=results[1].value;const labels={added:'新增',changed:'发生变化',absent:'本次未扫描到'};$('changes-list').replaceChildren();$('changes-list').append(make('p','',result.message||`对比 ${result.previous_created_at}：新增 ${result.counts.added} · 变化 ${result.counts.changed} · 本次未扫描到 ${result.counts.absent}`));for(const item of result.items.slice(0,200))$('changes-list').append(make('p','path',labels[item.state]+'：'+item.path));if(result.items.length>200)$('changes-list').append(make('p','','仅展示前 200 项。'));}else $('changes-list').textContent='比较失败：'+results[1].reason.message;checkDisks();refreshOperations();refreshBasket();}
 $('choose-destination').onclick=async()=>{
   if(operating||saving)return;
   const button=$('choose-destination'),label=button.textContent;
@@ -334,7 +318,7 @@ async function previewOperation(mode,bundle=false,photoBundle=false,quick=false,
     if(revision!==executionCheckRevision||!executionChecking)return {cancelled:true};
     const abandoned=Symbol('cancelled-preview');
     const cancelled=new Promise(resolve=>{executionCheckCancel=()=>resolve(abandoned);});
-    const result=await Promise.race([api(quick?'api/operations/quick-preview':'api/operations/preview',quick?{destination:$('quick-destination').value.trim(),all_batches:$('quick-all-batches').checked}:{mode,bundle,photo_bundle:photoBundle,ids:explicitIds||[...selected],destination:$('destination').value.trim()}),cancelled]);
+    const result=await Promise.race([api(quick?'api/operations/quick-preview':'api/operations/preview',quick?{destination:quick.destination.trim(),all_batches:quick.all_batches}:{mode,bundle,photo_bundle:photoBundle,ids:explicitIds||[...selected],destination:$('destination').value.trim()}),cancelled]);
     if(result===abandoned||revision!==executionCheckRevision||!executionChecking)return {cancelled:true};
     executionChecking=false;clearExecutionWait();executionPreview=result;
     $('execution-help').textContent=mode==='trash'?'只将清单中的文件移到系统废纸篓 / 回收站，可恢复。其他文件保持原位置；若中途失败，停止后续项，请查看操作记录。':'只复制清单中的文件并保留原件；若中途失败，保留已成功项并停止后续项，请查看操作记录。';
@@ -351,11 +335,9 @@ async function previewOperation(mode,bundle=false,photoBundle=false,quick=false,
     if(revision===executionCheckRevision){executionChecking=false;clearExecutionWait();saving=false;render();syncExecutionControls();}
   }
 }
-$('copy-files').onclick=()=>previewOperation('copy');$('trash-files').onclick=()=>previewOperation('trash');
+$('copy-files').onclick=()=>previewOperation('copy');
 $('copy-bundles').onclick=()=>previewOperation('copy',true);
 $('copy-photo-bundles').onclick=()=>previewOperation('copy',false,true);
-$('quick-preview').onclick=()=>previewOperation('copy',false,false,true);
-$('quick-choose').onclick=async()=>{if(operating||saving)return;saving=true;render();try{const result=await api('api/operations/destination',{});if(result.destination)$('quick-destination').value=result.destination;}catch(err){error(err.message);}finally{saving=false;render();}};
 function notifyReview(type,detail){if(typeof CustomEvent==='function'&&typeof window!=='undefined'&&typeof window.dispatchEvent==='function')window.dispatchEvent(new CustomEvent(type,{detail}));}
 function cancelPreview(){
   const checking=executionChecking,mode=executionPreview?.mode||(checking?executionCheckMode:''),cancelCheck=executionCheckCancel;
@@ -382,7 +364,7 @@ async function submitExecution(){
   syncExecutionControls();
   try{
     const started=await api('api/operations/start',{token:executionPreview.token});submittedOperationId=started.id;
-    selected.clear();if($('risk').value==='selected')$('risk').value='';$('notice').textContent='操作已开始，请保持本机服务运行，完成后重新扫描。';
+    selected.clear();if(browse.risk==='selected')browse.risk='';$('notice').textContent='操作已开始，请保持本机服务运行，完成后重新扫描。';
   }catch(err){
     error('启动请求未确认：'+err.message+'。正在读取操作记录，请勿重复执行。');
   }finally{
@@ -482,8 +464,8 @@ async function reviewRemaining(id){
     wallUsers.reset();folderBrowser.reset();
     selected=new Set(advice.ids);
     showSelection=true;
-    for(const filter of filters)$(filter).value='';
-    $('risk').value='selected';$('view-mode').value='list';page=0;
+    for(const filter of filters)browse[filter]='';
+    browse.risk='selected';browse['view-mode']='list';page=0;
   }catch(err){if(operationViews.get(id)===view){view.recovery={error:err.message};error(err.message);}}
   finally{saving=false;view.recovering=false;render();if(operationViews.get(id)===view){operationCard(view.job);if(showSelection)$('selection').scrollIntoView({block:'start'});}}
 }
@@ -534,25 +516,28 @@ window.addEventListener('focus',()=>{if(!executionPreview&&!saving){refreshOpera
 window.addEventListener('pagehide',()=>{monitorRevision++;clearTimeout(operationTimer);});
 
 // Source-scoped preferences, report-only exceptions and successful-copy browser.
-let quickSettings=null,organizedItems=[],organizedNode='',organizedPage=0,organizedFolderPage=0;
-async function loadQuickSettings(){
-  try{quickSettings=await api('api/organize-settings');$('quick-destination').value=quickSettings.destination;$('quick-all-batches').checked=quickSettings.all_batches;$('quick-settings-status').textContent=quickSettings.destination?'已读取当前扫描来源的常用设置。':'设置按扫描来源保存，换来源时分别记住。';}
-  catch(err){$('quick-settings-status').textContent='设置未读取：'+err.message;}
-}
-$('quick-save-settings').onclick=async()=>{
-  if(saving||operating)return;saving=true;render();
-  try{if(!quickSettings)quickSettings=await api('api/organize-settings');quickSettings=await api('api/organize-settings',{action:'preferences',revision:quickSettings.revision,destination:$('quick-destination').value.trim(),all_batches:$('quick-all-batches').checked});$('quick-settings-status').textContent='已记住当前来源的整理设置；每次执行仍会重新校验目标。';}
-  catch(err){error(err.message);}finally{saving=false;render();}
-};
-$('quick-correct').onclick=async()=>{
-  if(saving||operating)return;
-  const problemPaths = quickIssuePanel.selectedPaths();
-  const ids = problemPaths.length ? problemPaths.map(path => mediaIds[path]).filter(Boolean) : [...selected];
-  if(!ids.length||ids.length>200){error('请勾选 1–200 个媒体或问题项；附件需核对其主媒体。');return;}
-  const field=$('quick-correction-field').value,value=field==='region'?$('quick-region').value:field==='category'?$('quick-category').value:$('quick-month').value.trim().replace('-','/');
-  saving=true;render();try{if(!quickSettings)quickSettings=await api('api/organize-settings');quickSettings=await api('api/organize-settings',{action:'correct',revision:quickSettings.revision,ids,field,value});executionPreview=null;quickIssuePanel.clearSelection('分类修正已保存，问题勾选已清空；请重新预览更新清单。');$('quick-settings-status').textContent='分类修正已保存，原件未修改。请重新生成整理预览。';}
-  catch(err){error(err.message);}finally{saving=false;render();}
-};
+let organizedItems=[],organizedNode='',organizedPage=0,organizedFolderPage=0;
+const quickSettings=globalThis.mountQuickSettings($('quick-settings'),{
+  busy:()=>saving||operating,
+  lock(value){saving=value;render();},
+  read:()=>api('api/organize-settings'),
+  write:body=>api('api/organize-settings',body),
+  choose:()=>api('api/operations/destination',{}),
+  preview:values=>previewOperation('copy',false,false,values),
+  correctionIds(){
+    const paths=quickIssuePanel.selectedPaths();
+    const ids=paths.length?paths.map(path=>mediaIds[path]):[...selected];
+    if(!ids.length||ids.length>200||ids.some(id=>!id)){
+      error('请勾选 1–200 个媒体或问题项，附件需核对其主媒体。');
+      return null;
+    }
+    return ids;
+  },
+  corrected(){
+    executionPreview=null;
+    quickIssuePanel.clearSelection('分类修正已保存，问题勾选已清空，请重新预览更新清单。');
+  },
+});
 var quickIssuePanel = globalThis.mountIssueList($('quick-issue-panel'), error);
 function updateQuickIssues(preview) {
   quickIssuePanel.replace(preview, data?.items || []);
@@ -560,12 +545,8 @@ function updateQuickIssues(preview) {
 function syncQuickIssueControls() {
   const busy = saving || operating;
   quickIssuePanel?.updateControls(busy, mediaIds);
-  for (const id of ['quick-correction-field', 'quick-region', 'quick-month', 'quick-category']) {
-    $(id).disabled = busy;
-  }
+  quickSettings.refresh();
 }
-function syncQuickCorrectionField(){const field=$('quick-correction-field').value;for(const[id,expected]of [['quick-region','region'],['quick-month','month'],['quick-category','category']])$(id).hidden=field!==expected;}
-$('quick-correction-field').onchange=syncQuickCorrectionField;syncQuickCorrectionField();
 async function openOrganizedCopy(item,action,button,onError=error){
   if(operating||saving||organizedCopyPending(item.id)||!item.can_open)return;
   organizedPendingActions.set(item.id,action);
@@ -644,6 +625,6 @@ $('organized-previous').onclick=()=>{organizedPage--;renderOrganizedResults();};
 $('organized-folder-previous').onclick=()=>{organizedFolderPage--;renderOrganizedResults();};$('organized-folder-next').onclick=()=>{organizedFolderPage++;renderOrganizedResults();};
 // Initialize the organizing workspace once all controls are wired.
 syncExecutionControls();
-loadQuickSettings();
+quickSettings.load();
 refreshOrganizedResults();
 syncQuickIssueControls();

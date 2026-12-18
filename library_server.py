@@ -17,7 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import quote, unquote, urlsplit
 import webbrowser
 
-from organization_plan import MAX_UPDATE_IDS, OrganizationPlan
+from organization_plan import MAX_UPDATE_IDS, OrganizationPlan, ReviewConflict
 from media_actions import MediaActions
 from file_operations import FileOperations
 from cleanup_basket import CleanupBasket
@@ -612,7 +612,7 @@ def create_library_server(report_dir, output_dir, *, dashboard_url=None, pending
                 if not isinstance(payload, dict):
                     raise ValueError("请求内容必须是 JSON 对象")
                 if length > MAX_REQUEST and (payload.get("action", "state") != "state"
-                                             or payload.keys() - {"action", "ids", "state"}):
+                                             or payload.keys() - {"action", "ids", "state", "revision"}):
                     raise ValueError("请求过大或为空")
                 if route == 'api/media/availability/recheck':
                     self.send_json(200, {'queued': missing_monitor.recheck_missing()})
@@ -725,10 +725,16 @@ def create_library_server(report_dir, output_dir, *, dashboard_url=None, pending
                     return
                 if route == "api/organization":
                     action = payload.get("action", "state")
+                    if action in ("state", "target"):
+                        revision = payload.get("revision")
+                        if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{64}", revision):
+                            raise ValueError("缺少有效的整理计划版本，请刷新页面后重新核对")
                     if action == "target":
-                        result = operations.update_plan(lambda: get_organization().set_target(payload["id"], payload["target"]))
+                        result = operations.update_plan(lambda: get_organization().set_target(
+                            payload["id"], payload["target"], revision=revision))
                     elif action == "state":
-                        result = operations.update_plan(lambda: get_organization().set_states(payload["ids"], payload["state"]))
+                        result = operations.update_plan(lambda: get_organization().set_states(
+                            payload["ids"], payload["state"], revision=revision))
                     elif action == 'folder-preview':
                         result = operations.update_plan(lambda: get_organization().preview_folder(payload['ids'], payload['folder']))
                     elif action == 'folder-apply':
@@ -757,6 +763,9 @@ def create_library_server(report_dir, output_dir, *, dashboard_url=None, pending
                     else:
                         groups.pop(key, None)
                     save_tags(tag_path, groups)
+            except ReviewConflict as error:
+                self.send_json(409, {"error": str(error), "plan": error.plan})
+                return
             except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError, subprocess.TimeoutExpired) as error:
                 self.send_json(400, {"error": str(error)})
                 return

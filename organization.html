@@ -35,7 +35,7 @@
 <button id="retry" class="retry" hidden>重新读取计划</button>
 <div id="loading" class="empty">正在读取整理计划…</div>
 <div id="workspace" hidden>
-  <section class="section folder-browser" aria-label="省心整理"><h2>省心整理</h2><p>本次扫描的全部照片和电影，自动准备复制清单，不用逐个勾选。照片与家庭视频按年月，电影按国产、日韩、欧美、其他归类；无法判断的进入待确认目录。原件保留。</p><div class="manage-controls"><input id="quick-destination" type="text" aria-label="省心整理目标文件夹" placeholder="选择独立的整理目标文件夹…"><button id="quick-choose">选择整理目标…</button><button id="quick-preview" class="primary">生成整理预览</button></div><label><input id="quick-all-batches" type="checkbox" checked>一次确认后自动分批复制</label> <button id="quick-save-settings">记住当前整理设置</button><p id="quick-settings-status" role="status"></p><details><summary>批量修正分类（不改原文件）</summary><p>勾选下方媒体或问题项后修正。地区与视频类型同步到同一作品的全部版本；照片年月同步到明确配对成员。修正后须重新生成预览。</p><div class="manage-controls"><select id="quick-correction-field" aria-label="分类修正类型"><option value="region">电影地区</option><option value="month">照片或家庭视频年月</option><option value="category">视频类型</option><option value="reset">恢复自动分类</option></select><select id="quick-region" aria-label="修正电影地区"><option>国产</option><option>日韩</option><option>欧美</option><option>其他</option><option>待确认地区</option></select><input id="quick-month" aria-label="修正年月" placeholder="年月，例如 2026/10"><select id="quick-category" aria-label="修正视频类型"><option value="home_video">家庭视频</option><option value="movie">电影</option></select><button id="quick-correct">保存勾选项分类修正</button></div></details><p class="muted">先预览，再确认复制。默认一次确认后自动分批，每批最多 200 项（含配套），整组不拆；单次确认最多 10,000 项。暂缓、手动改过分类、重名未解决或曾处理过的组会单独列出。本入口不受下方筛选影响。</p></section>
+  <section class="section folder-browser" aria-label="省心整理"><h2>省心整理</h2><p>本次扫描的全部照片和电影，自动准备复制清单，不用逐个勾选。照片与家庭视频按年月，电影按国产、日韩、欧美、其他归类；无法判断的进入待确认目录。原件保留。</p><div id="quick-settings"></div><p class="muted">先预览，再确认复制。默认一次确认后自动分批，每批最多 200 项（含配套），整组不拆；单次确认最多 10,000 项。暂缓、手动改过分类、重名未解决或曾处理过的组会单独列出。本入口不受下方筛选影响。</p></section>
   <section class="section folder-browser"><h2>整理检查清单</h2><p>默认只看需要处理的问题；已有成功记录、主动暂缓可切换查看。按历史记录分类，不代表已检查副本当前状态。每次重新预览更新清单。</p><div id="quick-issue-panel"></div></section>
   <section class="section folder-browser" aria-label="整理后的文件夹"><h2>整理后的文件夹</h2>
     <p id="organized-message" role="status">根据本报告的成功复制记录浏览，打开前核对副本身份；外部新增和修改需重新扫描目标目录。缩略图沿用扫描预览。</p>
@@ -50,8 +50,7 @@
   <div class="stats"><div class="stat"><span>媒体文件</span><strong id="total">0</strong></div><div class="stat"><span>待核对</span><strong id="pending">0</strong></div><div class="stat"><span>已纳入计划</span><strong id="included">0</strong></div><div class="stat"><span>暂缓</span><strong id="held">0</strong></div><div class="stat"><span>分类位置有问题</span><strong id="blocked">0</strong></div><div class="stat"><span>建议分类目录</span><strong id="folder-count">0</strong></div></div>
   <section class="section"><div class="disk-status" id="disk-status">来源连接状态尚未检查。</div><button id="check-disks">检查来源连接</button><details><summary>与上次扫描比较</summary><p>“本次未扫描到”可能由跳过、读取失败或文件移走造成，不代表已经删除。</p><div id="changes-list"></div></details></section><div class="review-row"><p id="review-summary"></p><progress id="review-progress" max="100" value="0" aria-label="核对进度"></progress><button id="refresh">刷新进度</button></div>
   <section id="folder-browser" class="folder-browser" aria-label="文件夹管理"></section>
-  <div class="filters"><input id="search" type="search" aria-label="搜索整理文件" placeholder="搜索文件名、原路径、分类位置或依据…"><select id="kind" aria-label="筛选媒体类型"><option value="">全部类型</option><option value="照片">照片</option><option value="视频">视频</option></select><select id="state" aria-label="筛选核对状态"><option value="pending">待核对</option><option value="">全部状态</option><option value="include">已纳入计划</option><option value="hold">暂缓</option></select><select id="risk" aria-label="筛选核对重点"><option value="">全部文件</option><option value="remaining">未有成功处理记录</option><option value="copied">已复制（原件保留）</option><option value="trashed">已移到废纸篓 / 回收站</option><option value="basket">清理候选篮</option><option value="selected">只看当前勾选</option><option value="blocked">分类位置有问题</option><option value="duplicates">精确重复涉及文件</option><option value="hardlinks">硬链接</option><option value="edited">已调整分类位置</option></select><select id="folder" aria-label="筛选分类目录"><option value="">全部分类目录</option></select></div>
-  <div id="browse-controls" class="manage-controls"><select id="sort" aria-label="文件排序"><option value="">扫描清单顺序</option><option value="size">文件大小从大到小</option><option value="name">文件名称顺序</option><option value="newest">修改时间从新到旧</option><option value="oldest">修改时间从旧到新</option></select><select id="view-mode" aria-label="浏览方式"><option value="list">文件列表</option><option value="wall">照片缩略图墙</option></select><select id="photo-month" aria-label="按照片年月筛选"><option value="">全部照片年月</option></select><select id="source-folder" aria-label="按原文件夹筛选"><option value="">全部原文件夹</option></select><button id="compare" disabled>并排比较两张照片</button><button id="reset-filters">重置筛选</button></div>
+  <div id="workspace-filters"></div>
   <p class="preview-hint">照片墙使用报告内小预览；新扫描默认为前 500 张照片及相似候选生成预览，其余可打开原图查看。日期可能由文件名或修改时间推测。</p>
   <button id="duplicate-open">按组核对精确重复</button>
   <div class="manage-controls"><input id="destination" aria-label="分类目标文件夹" placeholder="复制分类的目标文件夹（独立于来源目录）"><button id="choose-destination">选择分类目标…</button><button id="copy-files" disabled>预览复制分类</button><button id="copy-photo-bundles" disabled>预览照片和配套文件整组复制</button><button id="copy-bundles" disabled>预览影片和附件整组复制</button></div>
@@ -60,9 +59,9 @@
   <p>复制前先将勾选文件纳入计划；保留原件，不覆盖目标。普通复制和清理只处理勾选媒体；配套文件须使用相应整组复制并核对预览。相似图片不自动清理。</p>
   <section class="section"><strong>清理候选篮</strong><p>手动加入待核对的照片或视频，跨筛选和刷新保留；加入或移出只修改候选记录。最多 200 项，执行仍须逐次预览确认，精确重复至少保留一份。</p><div id="basket-controls"></div></section>
   <p id="folder-note" class="folder-note"></p>
-  <div id="selection-toolbar" class="toolbar"><span id="selection" class="muted">已勾选 0 项</span><button id="select-all-current">全选当前页</button><button id="include" class="primary" disabled>纳入计划</button><button id="batch-folder" disabled>批量调整分类目录</button><button id="hold" disabled>暂缓</button><button id="pending-action" disabled>恢复待核对</button><span class="spacer"></span><button id="clear" disabled>清空勾选</button><button id="trash-files" class="danger" disabled>移到废纸篓 / 回收站…</button></div>
+  <div id="selection-toolbar" class="toolbar"></div>
   <div id="wall-user-controls" class="manage-controls"></div>
-  <div id="photo-wall" class="photo-wall" hidden></div><div id="list-view" class="table-wrap"><table><thead><tr><th><input id="select-page" type="checkbox" aria-label="勾选当前页"></th><th>文件与原位置</th><th>建议分类位置（相对目录）</th><th>核对状态</th></tr></thead><tbody id="rows"></tbody></table></div>
+  <div id="photo-wall" class="photo-wall" hidden></div><div id="list-view" class="table-wrap"><table><thead><tr><th id="page-selection"></th><th>文件与原位置</th><th>建议分类位置（相对目录）</th><th>核对状态</th></tr></thead><tbody id="rows"></tbody></table></div>
   <div id="notice" class="notice" role="status" aria-live="polite"></div>
   <div class="pager"><button id="previous">上一页</button><span id="page-label"></span><button id="next">下一页</button></div>
   <div class="exports"><p><strong>只导出已纳入的文件</strong><br>分类计划包含原路径和建议位置，便于执行前核对。</p><a id="csv" class="button disabled" href="organization.csv" download aria-disabled="true">导出计划 CSV</a><a id="json" class="button disabled" href="organization.json" download aria-disabled="true">导出计划 JSON</a></div>
@@ -71,28 +70,34 @@
   <p class="footer">扫描只读；文件操作须预览后再次确认。废纸篓 / 回收站可通过 文件管理器 恢复，本工具不清空废纸篓 / 回收站。操作后请重新扫描，报告不会自动修改。执行期间请保持本机服务运行。</p>
 </div>
 </main>
-<dialog id="target-editor" aria-labelledby="editor-title"><form id="target-form">
-<h2 id="editor-title">调整分类位置</h2><p>只修改这次整理计划；原文件保持不变。保存后该项回到待核对。</p>
-<div id="editor-source" class="path"></div><label for="editor-target">建议相对路径（包含文件名）</label><input id="editor-target" required maxlength="4096" autocomplete="off" spellcheck="false">
-<p id="editor-original" class="path"></p><div id="editor-error" class="error" role="alert" hidden></div>
-<div class="actions"><button id="editor-cancel" type="button">取消</button><button id="editor-save" class="primary" type="submit">保存分类位置</button></div>
-</form></dialog>
-<dialog id="batch-folder-dialog" aria-labelledby="batch-folder-title"><h2 id="batch-folder-title">批量调整分类目录</h2><p>只修改勾选文件的分类建议，保留当前建议文件名。位置变化的项回到待核对；其他项保持原状态。原件不变，不会立即复制或移动。</p><label for="batch-folder-input">分类相对目录（例如 照片/旅行 或 视频/待观看）</label><input id="batch-folder-input" maxlength="4096" autocomplete="off" spellcheck="false"><p>用 / 分隔层级，不能填写磁盘绝对路径。重名或文件与目录冲突会拒绝整批保存。整组复制影片时，请将同组所有分段调整到同一目录。</p><button id="batch-folder-preview">预览分类调整</button><p id="batch-folder-summary" role="status"></p><ul id="batch-folder-items" class="execution-items"></ul><p id="batch-folder-error" class="error" role="alert" hidden></p><div class="actions"><button id="batch-folder-cancel">取消</button><button id="batch-folder-save" disabled>确认保存计划</button></div></dialog>
+<dialog id="target-editor" aria-labelledby="editor-title"></dialog>
+<dialog id="batch-folder-dialog" aria-labelledby="batch-folder-title"></dialog>
 <dialog id="picture-viewer" aria-labelledby="picture-title"></dialog>
-<dialog id="bundle-review-dialog" aria-labelledby="bundle-review-title"><h2 id="bundle-review-title">照片配套文件核对</h2><p id="bundle-review-summary" role="status"></p><p id="bundle-review-message"></p><ul id="bundle-review-items" class="execution-items"></ul><p id="bundle-review-error" class="error" role="alert" hidden></p><p>“勾选本组媒体”会替换当前勾选，仅选择明确配对的照片或当前影片版本的全部视频，便于批量调整分类目录或归属用户名。不会纳入计划、复制、移动或清理文件；复制仍须另行预览确认。</p><div class="actions"><button id="bundle-review-close">关闭</button><button id="bundle-review-retry" hidden>重新读取配套清单</button><button id="bundle-review-select" disabled>勾选本组媒体</button></div></dialog>
+<dialog id="bundle-review-dialog" aria-labelledby="bundle-review-title"></dialog>
 <dialog id="execution" aria-labelledby="execution-title"><h2 id="execution-title">确认文件操作</h2><p id="execution-summary" class="execution-summary"></p><p id="execution-help">只处理确认清单中的文件，其他文件保持原位置。</p><ul id="execution-items" class="execution-items"></ul><div id="execution-controls"></div></dialog>
 <script>
 @@MANAGEMENT_BROWSE@@
 @@WALL_USERS@@
 const $=id=>document.getElementById(id), names={pending:'待核对',include:'已纳入',hold:'暂缓'};
 const filters=['search','kind','state','risk','folder','photo-month','source-folder','sort'];
-let data=null,page=0,visible=[],pageItems=[],selected=new Set(),saving=false,editingId=null,mediaIds={},mediaAvailable=false,mediaLoaded=false,photos=new Map(),executionPreview=null,operationTimer=null,operating=true,monitorRevision=0,monitorFailures=0,handledTrash=new Set(),handledCopy=new Set();
-let pictureSequence=[],pictureIndex=0,pictureCompare=false,pictureCopies=false,folderPreview=null,folderIds=[];
-let bundleReviewInfo=null,bundleReviewAnchor=null,bundleReviewRevision=0;
+// 筛选条件由页面统一保存，目录、候选篮和操作记录跳转也使用同一份状态。
+const browse=Object.fromEntries(filters.map(id=>[id,'']));
+browse['view-mode']='list';
+const choices={folder:[['','全部分类目录']],month:[['','全部照片年月']],source:[['','全部原文件夹']]};
+let data=null,page=0,visible=[],pageItems=[],selected=new Set(),saving=false,mediaIds={},mediaAvailable=false,mediaLoaded=false,photos=new Map(),executionPreview=null,operationTimer=null,operating=true,monitorRevision=0,monitorFailures=0,handledTrash=new Set(),handledCopy=new Set();
+let pictureSequence=[],pictureIndex=0,pictureCompare=false,pictureCopies=false;
 let incomingReview=/^#(delete|compare)=([0-9a-f,]+)$/.exec(location.hash);
 if(incomingReview&&window.parent!==window)document.body.classList.add('embedded-review');
 let incomingUserPlan=location.hash.startsWith('#user-plan=')?location.hash.slice(11).split(','):[];
 @@ISSUE_LIST@@
+const workspaceControls=mountWorkspaceControls({
+  filters:$('workspace-filters'),toolbar:$('selection-toolbar'),header:$('page-selection'),
+},{
+  change:changeBrowseFilter,reset:resetBrowseFilters,page:setPageSelection,
+  folder:openBatchFolder,compare:compareSelected,save,
+  clear(){if(!saving&&!operating){selected.clear();refreshWorkspaceSelection();}},
+  trash:()=>previewOperation('trash'),
+});
 const make=(tag,cls,text)=>{const el=document.createElement(tag);if(cls)el.className=cls;if(text!==undefined)el.textContent=text;return el;};
 const wallUsers=createWallUsers({host:$('wall-user-controls'),selectedPaths:()=>data?managementItemsFor(data.items,selected).map(item=>item.path):[],locked:()=>saving||operating,changed:reset=>{if(reset)page=0;render();}});
 function folderCandidates(limit) {
@@ -106,16 +111,27 @@ function folderCandidates(limit) {
   }
   return candidates;
 }
-const folderBrowser=createManagementFolderBrowser({host:$('folder-browser'),compact:location.pathname.endsWith('/photos.html')&&!incomingReview&&location.hash!=='#duplicates',items:()=>data?.items||[],locked:()=>saving,changed:()=>{selected.clear();page=0;for(const id of ['search','state','risk','folder','photo-month','source-folder'])$(id).value='';wallUsers.reset();render();},selectable:folderCandidates,select:items=>{if(saving||operating)return;selected=new Set(items.map(item=>item.id));$('risk').value='selected';$('notice').textContent=`已勾选目录内 ${items.length} 项筛选结果；仅勾选媒体，不处理整个文件夹。请核对分类计划，再预览确认。`;render();},formatSize:fileSize});
+const folderBrowser=createManagementFolderBrowser({host:$('folder-browser'),compact:location.pathname.endsWith('/photos.html')&&!incomingReview&&location.hash!=='#duplicates',items:()=>data?.items||[],locked:()=>saving,changed:()=>{selected.clear();page=0;for(const id of ['search','state','risk','folder','photo-month','source-folder'])browse[id]='';wallUsers.reset();render();},selectable:folderCandidates,select:items=>{if(saving||operating)return;selected=new Set(items.map(item=>item.id));browse.risk='selected';$('notice').textContent=`已勾选目录内 ${items.length} 项筛选结果；仅勾选媒体，不处理整个文件夹。请核对分类计划，再预览确认。`;render();},formatSize:fileSize});
 const folderOf=item=>{if(!item.selectable)return '需核对的分类位置';const pos=item.suggested_path.lastIndexOf('/');return pos>=0?item.suggested_path.slice(0,pos):'根目录';};
 function error(message){$('error').textContent=message||'';$('error').hidden=!message;}
-function editorError(message){$('editor-error').textContent=message||'';$('editor-error').hidden=!message;}
 function fileSize(value){if(value<1024)return value+' B';if(value>=1073741824)return(value/1073741824).toFixed(2)+' GB';if(value>=1048576)return(value/1048576).toFixed(1)+' MB';return(value/1024).toFixed(1)+' KB';}
-async function request(body){const response=await fetch('api/organization',body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});const result=await response.json();if(!response.ok)throw new Error(result.error||'整理计划未保存');return result;}
+async function request(body,signal){
+  const response=await fetch('api/organization',body?{
+    signal,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),
+  }:{});
+  const result=await response.json();
+  if(!response.ok){
+    const failure=new Error(result.error||'整理计划未保存');
+    if(response.status===409&&result.plan?.revision&&result.plan.counts&&result.plan.review&&
+        Array.isArray(result.plan.items))failure.plan=result.plan;
+    throw failure;
+  }
+  return result;
+}
 const mediaOpenPending=new Map();
 let mediaOpenFeedbackRevision=0;
 function mediaOpenContext(){
-  return JSON.stringify([page,filters.map(id=>$(id)?.value),$('view-mode')?.value,
+  return JSON.stringify([page,browse,
     $('duplicate-search')?.value,$('duplicate-kind')?.value,$('duplicate-page')?.textContent,
     typeof pictureSession==='undefined'?0:pictureSession]);
 }
@@ -143,33 +159,25 @@ async function openMedia(item,action,button,onError=error){
     syncMediaOpenControls();
   }
 }
+let reviewStatus=null;
 function updateSelection(){
-  const count=selected.size,chosen=managementItemsFor(data.items,selected);
-  const overBatch=count>200,overState=count>1000;
-  const summary=count?`已勾选 ${count} 项 · ${fileSize(chosen.reduce((total,item)=>total+item.bytes,0))} · 本页 ${pageItems.filter(item=>selected.has(item.id)).length} 项（可跨页选择）`:'可直接查看或删除文件，也可勾选后批量处理。';
-  $('selection').textContent=summary+
-    (overBatch?`。复制、清理和调整目录每批最多 200 项，请减少 ${count-200} 项。`:'')+
-    (overState?`调整核对状态每批最多 1000 项，请减少 ${count-1000} 项。`:'');
-  $('trash-files').hidden=$('clear').hidden=$('compare').hidden=!count;
-  $('trash-files').textContent=count?`删除所选 ${count} 项…`:'删除所选…';
+  if(reviewStatus&&(reviewStatus.revision!==data.revision||reviewStatus.selection!==selected||
+      reviewStatus.message!==$('notice').textContent||reviewStatus.ids.length!==selected.size||
+      reviewStatus.ids.some(id=>!selected.has(id))))reviewStatus=null;
+  const chosen=managementItemsFor(data.items,selected);
+  const controls=workspaceControls.selection({
+    selected,chosen,pageItems,handledTrash,mediaIds,mediaAvailable,busy:saving||operating,fileSize,
+    reviewMessage:reviewStatus?.message,
+  },browse.risk==='selected');
+  $('copy-bundles').disabled=controls.noVideoCopy;
+  $('copy-files').disabled=controls.noCopy;
+  $('copy-photo-bundles').disabled=controls.noPhotoCopy;
   wallUsers.update();
-  const locked=saving||operating||!count||chosen.length!==count;
-  const noPreview=locked||overBatch||!mediaAvailable||chosen.some(item=>mediaIds[item.path]!==item.id);
-  $('copy-bundles').disabled=noPreview||chosen.some(item=>item.kind!=='视频');
-  $('copy-files').disabled=noPreview||chosen.some(item=>item.state!=='include'||!item.selectable);
-  $('copy-photo-bundles').disabled=$('copy-files').disabled||chosen.some(item=>item.kind!=='照片');
-  $('trash-files').disabled=noPreview;
-  $('compare').disabled=locked||count!==2||chosen.some(item=>item.kind!=='照片');
-  $('clear').disabled=saving||operating||!count;
-  $('hold').disabled=$('pending-action').disabled=locked||overState;
-  $('batch-folder').disabled=locked||overBatch;
-  $('include').disabled=locked||overState||chosen.some(item=>!item.selectable);
-  const selectablePage=pageItems.filter(item=>!handledTrash.has(item.path));const all=selectablePage.length>0&&selectablePage.every(item=>selected.has(item.id));$('select-all-current').disabled=saving||operating||!selectablePage.length;$('select-all-current').textContent=all?'取消本页全选':'全选当前页';$('select-page').checked=all;$('select-page').indeterminate=!all&&pageItems.some(item=>selected.has(item.id));$('select-page').disabled=saving||operating||!selectablePage.length;
   updateBasketControls(chosen);
 }
 function matchesRisk(item,risk){switch(risk){case 'basket':return basketIds.has(item.id);case 'selected':return selected.has(item.id);case 'copied':return handledCopy.has(item.path);case 'trashed':return handledTrash.has(item.path);case 'remaining':return !handledTrash.has(item.path)&&!handledCopy.has(item.path);case 'blocked':return !item.selectable;case 'duplicates':return !!item.duplicate_group;case 'hardlinks':return !!item.hardlink_to;case 'edited':return !!item.target_edited;default:return true;}}
-// Only a text edit can reuse the previous filtered and sorted list. All other
-// renders (including new reports, owner changes and task updates) rebuild it.
+// 只有同一份清单、同一筛选范围中继续缩小搜索时，才可复用上次结果和排序。
+// 更换报告、修改归属或操作记录更新都可能改变匹配范围，必须重新计算。
 let previousSearch=null;
 function matchesWorkspaceQuery(item,query){
   const contains=value=>String(value||'').toLocaleLowerCase().includes(query);
@@ -178,10 +186,12 @@ function matchesWorkspaceQuery(item,query){
     contains(wallUsers.label([item.path]));
 }
 function render(changedFilter){
-  for(const id of [...filters,'refresh','retry'])$(id).disabled=saving;
-  for(const id of ['editor-target','editor-save','editor-cancel','destination','choose-destination','batch-folder-input','batch-folder-preview','batch-folder-cancel'])$(id).disabled=saving||operating;
+  for(const id of ['refresh','retry'])$(id).disabled=saving;
+  for(const id of ['destination','choose-destination'])$(id).disabled=saving||operating;
   syncBrowseControls();
   if(!data)return;
+  targetEditor.refresh();
+  workspaceControls.filters(browse,choices,saving);
   if(handledTrash.size)for(const item of managementItemsFor(data.items,selected))if(handledTrash.has(item.path))selected.delete(item.id);
   for(const [id,key]of[['total','total'],['pending','pending'],['included','include'],['held','hold']])$(id).textContent=Number(data.counts[key]||0).toLocaleString('zh-CN');
   $('folder-count').textContent=data.folder_count;$('blocked').textContent=data.review.blocked;
@@ -189,14 +199,19 @@ function render(changedFilter){
   $('review-summary').textContent=`已核对 ${reviewed}/${total} 项 · ${data.review.duplicates} 项涉及精确重复 · ${data.review.edited} 项已调整分类位置`;
   $('review-progress').value=total?100*reviewed/total:0;
   for(const id of ['csv','json']){const disabled=saving||!data.counts.include;$(id).classList.toggle('disabled',disabled);$(id).setAttribute('aria-disabled',String(disabled));}
-  const wall=$('view-mode').value==='wall';
+  folderBrowser.prepare(browse.kind);
+  // 等待保存或请求失败时，数据、排序与筛选均未变化。仅刷新可操作状态。
+  if(changedFilter==='review-busy'){
+    renderWorkspaceSections();
+    return;
+  }
+  const wall=browse['view-mode']==='wall';
   $('photo-wall').hidden=!wall;
   $('list-view').hidden=wall;
-  const query=$('search').value.trim().toLocaleLowerCase();
-  const kind=$('kind').value, risk=$('risk').value, state=$('state').value;
-  const month=$('photo-month').value, source=$('source-folder').value, folder=$('folder').value;
-  folderBrowser.prepare(kind);
-  const order=$('sort').value;
+  const query=workspaceQuery(browse.search);
+  const kind=browse.kind, risk=browse.risk, state=browse.state;
+  const month=browse['photo-month'], source=browse['source-folder'], folder=browse.folder;
+  const order=browse.sort;
   const scope=[wall,kind,risk,state,month,source,folder,order];
   const narrow=changedFilter==='search'&&previousSearch?.items===data.items&&
     scope.every((value,index)=>value===previousSearch.scope[index])&&query.includes(previousSearch.query);
@@ -213,7 +228,23 @@ function render(changedFilter){
       (!query||matchesWorkspaceQuery(item,query)));
     if(order)visible=sortManagementItems(visible,order);
   }
+  // 路径调整或版本冲突后，保留仍在当前筛选范围内的跨页勾选和顺序。
+  if((changedFilter==='target'||changedFilter==='review-conflict')&&selected.size){
+    const remaining=new Set(selected);
+    for(const item of visible){
+      remaining.delete(item.id);
+      if(!remaining.size)break;
+    }
+    for(const id of remaining)selected.delete(id);
+    if(remaining.size){
+      $('notice').textContent+=' 已取消勾选 '+remaining.size+' 项不再匹配筛选的文件。';
+      if(changedFilter==='review-conflict')showReviewStatus($('notice').textContent);
+    }
+  }
   previousSearch=query?{items:data.items,scope,query}:null;
+  renderWorkspaceSections();
+}
+function renderWorkspaceSections(){
   renderWorkspacePage();
   renderDuplicateGroups();renderStorage();folderBrowser.render();tryIncomingReview();
 }
@@ -227,31 +258,94 @@ function renderWorkspacePage(){
   renderWorkspaceMedia();
   updateSelection();
 }
-function buildFolders(){const current=$('folder').value,counts=new Map();for(const item of data.items){const name=folderOf(item);counts.set(name,(counts.get(name)||0)+1);}const folders=[...counts.keys()].sort((a,b)=>a.localeCompare(b,'zh-CN'));$('folder').replaceChildren();const all=make('option','','全部分类目录');all.value='';$('folder').append(all);for(const name of folders.slice(0,500)){const option=make('option','',`${name}（${counts.get(name)} 项）`);option.value=name;$('folder').append(option);}if(folders.slice(0,500).includes(current))$('folder').value=current;$('folder-note').textContent=folders.length>500?'目录筛选列出前 500 项，其他目录可在搜索框中输入路径查找。':'';}
-async function save(state){if(saving||operating||!selected.size)return;const ids=[...selected];saving=true;error();$('notice').textContent='正在保存核对进度…';render();try{data=await request({ids,state});if($('risk').value!=='selected')selected.clear();$('notice').textContent=`已将 ${ids.length} 项设为“${names[state]}”。`;}catch(err){error(err.message);$('notice').textContent='保存失败，勾选项仍保留。';}finally{saving=false;render();}}
-function openEditor(item){if(saving||operating)return;editingId=item.id;editorError();$('editor-source').textContent='原文件：'+item.path;$('editor-target').value=item.suggested_path;$('editor-original').textContent='扫描原建议：'+(item.original_suggested_path||'无');$('target-editor').showModal();$('editor-target').focus();}
-async function changeTarget(id,target){if(saving||operating)return;saving=true;error();editorError();render();try{data=await request({action:'target',id,target});clearSelectionForScope();buildFolders();$('notice').textContent=target===null?'已恢复扫描建议；位置有变化的文件需重新核对。':'分类位置已保存；位置有变化的文件需重新核对。';if($('target-editor').open)$('target-editor').close();editingId=null;}catch(err){if($('target-editor').open)editorError(err.message);else error(err.message);}finally{saving=false;render();}}
-async function load(){if(saving)return;saving=true;error();$('retry').hidden=true;render();try{data=await request();clearSelectionForScope();buildFolders();if(incomingUserPlan.length&&incomingUserPlan.length<=200&&incomingUserPlan.every(id=>/^[0-9a-f]{64}$/.test(id))){selected=new Set(managementItemsFor(data.items,new Set(incomingUserPlan)).map(item=>item.id));$('state').value='';$('risk').value='selected';$('notice').textContent='已展示本批用户名分类计划，请核对并纳入，再预览确认复制。';}incomingUserPlan=[];$('workspace').hidden=false;render();}catch(err){error('无法读取整理计划：'+err.message);$('retry').hidden=false;}finally{saving=false;$('loading').hidden=true;render();}}
-for(const id of filters)$(id).addEventListener(id==='search'?'input':'change',()=>{
-  page=0;
-  if(id==='kind'&&$('kind').value==='视频'){
-    $('view-mode').value='list';
-    $('photo-month').value='';
+function buildFolders(){
+  const counts=new Map(),sources=new Set();
+  for(const item of data.items){
+    const name=folderOf(item);
+    counts.set(name,(counts.get(name)||0)+1);
+    const source=item.source_folder;
+    if(source)sources.add(source);
   }
-  const risk=$('risk').value;
-  if(id==='risk'&&['copied','trashed','selected','basket'].includes(risk))$('state').value='';
-  if(id!=='sort'&&!(id==='risk'&&risk==='selected'))clearSelectionForScope();
-  render(id);
+  const folders=[...counts.keys()].sort((a,b)=>a.localeCompare(b,'zh-CN'));
+  choices.folder=[['','全部分类目录'],...folders.slice(0,500).map(name=>[name,name+'（'+counts.get(name)+'）'])];
+  choices.source=optionsFor(sources,'全部原文件夹');
+  if(!counts.has(browse.folder))browse.folder='';
+  if(!sources.has(browse['source-folder']))browse['source-folder']='';
+  $('folder-note').textContent=folders.length>500?'目录筛选列出前 500 项，其他目录可在搜索框中输入路径查找。':'';
+}
+async function save(state){
+  if(saving||operating||!selected.size||selected.size>1000)return;
+  const ids=[...selected];
+  const revision=data.revision;
+  saving=true;
+  error();
+  showReviewStatus('正在保存 '+ids.length+' 项核对进度…');
+  render('review-busy');
+  let message,reason='review-busy';
+  try{
+    data=await request({ids,state,revision});
+    if(browse.risk!=='selected')selected.clear();
+    reason='review-saved';
+    message='已将 '+ids.length+' 项设为“'+names[state]+'”。';
+  }catch(err){
+    if(err.plan){
+      // 只保留仍与用户核对时一致的项。新路径、新状态都需重新勾选，绝不自动重试。
+      const unchanged=unchangedReviewIds(data.items,err.plan.items,selected,handledTrash);
+      data=err.plan;
+      selected=unchanged;
+      buildFolders();
+      reason='review-conflict';
+      const removed=ids.length-selected.size;
+      message=err.message+(removed?' 已取消勾选 '+removed+' 项有变化或不可用的文件。':' 原勾选已保留。');
+    }else{
+      error(err.message);
+      message='保存失败，勾选项仍保留。'+err.message;
+    }
+  }finally{
+    saving=false;
+    showReviewStatus(message);
+    render(reason);
+  }
+}
+function showReviewStatus(message){
+  $('notice').textContent=message;
+  reviewStatus={selection:selected,ids:[...selected],revision:data.revision,message};
+}
+function openEditor(item){
+  // 行按钮可能还引用上次渲染的对象。路径与版本必须来自同一份最新清单。
+  const current=pageItems.find(row=>row.id===item.id&&row.path===item.path);
+  if(current&&!handledTrash.has(current.path))targetEditor.open(current,data.revision);
+}
+const targetEditor=mountTargetEditor($('target-editor'),{
+  busy:()=>saving||operating,
+  save:changeTarget,
 });
-$('select-page').onchange=()=>setPageSelection($('select-page').checked);
-$('clear').onclick=()=>{selected.clear();refreshWorkspaceSelection();};
-$('include').onclick=()=>save('include');$('hold').onclick=()=>save('hold');$('pending-action').onclick=()=>save('pending');
+async function changeTarget(id,target,revision=data.revision){
+  if(saving||operating)return;
+  const reset=target===null;
+  error();
+  // 模态编辑只刷新表单。行内恢复没有弹窗，需要锁住页面控件。
+  if(reset){saving=true;render();}
+  try{
+    data=await request({action:'target',id,target,revision});
+  }catch(err){
+    if(!reset)throw err;
+    saving=false;
+    error(err.message);
+    render();
+    return;
+  }
+  if(reset)saving=false;
+  buildFolders();
+  $('notice').textContent=(reset?'已恢复扫描建议':'分类位置已保存')+'，位置有变化的文件需重新核对。';
+  render('target');
+}
+async function load(){if(saving)return;saving=true;error();$('retry').hidden=true;render();try{data=await request();clearSelectionForScope();buildFolders();if(incomingUserPlan.length&&incomingUserPlan.length<=200&&incomingUserPlan.every(id=>/^[0-9a-f]{64}$/.test(id))){selected=new Set(managementItemsFor(data.items,new Set(incomingUserPlan)).map(item=>item.id));browse.state='';browse.risk='selected';$('notice').textContent='已展示本批用户名分类计划，请核对并纳入，再预览确认复制。';}incomingUserPlan=[];$('workspace').hidden=false;render();}catch(err){error('无法读取整理计划：'+err.message);$('retry').hidden=false;}finally{saving=false;$('loading').hidden=true;render();}}
 function turnPage(step){if(saving||!data)return;page+=step;renderWorkspacePage();$('selection').scrollIntoView({block:'start'});}
 $('previous').onclick=()=>turnPage(-1);$('next').onclick=()=>turnPage(1);
-$('target-form').onsubmit=event=>{event.preventDefault();changeTarget(editingId,$('editor-target').value);};$('editor-cancel').onclick=()=>{$('target-editor').close();editingId=null;};$('target-editor').addEventListener('cancel',event=>{if(saving)event.preventDefault();});
 $('refresh').onclick=async()=>{await load();await wallUsers.load();if(!$('error').hidden)return;$('notice').textContent='已读取最新核对进度，勾选项已清空。';};$('retry').onclick=load;
 fetch('api/media').then(response=>{if(!response.ok)throw new Error();return response.json();}).then(result=>{mediaIds=result.ids_by_path;mediaAvailable=result.available;mediaLoaded=true;render();}).catch(()=>{mediaLoaded=true;render();});
-if(location.pathname.endsWith('/photos.html')){$('kind').value='照片';$('state').value='';$('view-mode').value='wall';}
+if(location.pathname.endsWith('/photos.html')){browse.kind='照片';browse.state='';browse['view-mode']='wall';}
 @@MANAGEMENT@@
 @@DUPLICATE_REVIEW@@
 @@STORAGE_CLEANUP@@
@@ -261,14 +355,14 @@ function setupCleanupEntry(){
   if(mode!=='#duplicates'&&!incomingReview)return;
   document.body.classList.add('focused-cleanup');
   const duplicates=mode==='#duplicates';
-  const keep=new Set(duplicates?['duplicate-section','operation-section']:['browse-controls','photo-wall','list-view','notice','operation-section','folder-note']);
+  const keep=new Set(duplicates?['duplicate-section','operation-section']:['workspace-filters','photo-wall','list-view','notice','operation-section','folder-note']);
   for(const child of $('workspace').children){
     const visible=keep.has(child.id)||child.classList.contains('footer')||(!duplicates&&['filters','toolbar','pager','preview-hint'].some(name=>child.classList.contains(name)));
     child.classList.toggle('cleanup-hidden',!visible);
   }
   const header=$('workspace-header');header.replaceChildren(make('h1','',duplicates?'清理精确重复':'清理照片和视频'),make('p','',duplicates?'每组选一份保留，再预览清理其余副本。':'勾选不要的文件 → 点击“移到废纸篓 / 回收站…” → 核对后确认。'),make('p','','清理前会预览，不会直接删除；废纸篓 / 回收站中的文件可恢复。'));
   const links=make('p','manage-controls');for(const [url,label]of [['organize.html','返回浏览文件']]){const link=make('a','button',label);link.href=url;links.append(link);}header.append(links);
-  $('state').value='';
+  browse.state='';
   if(duplicates){$('workspace').prepend($('duplicate-section'));openDuplicatePanel();}
 }
 function tryIncomingReview(){
@@ -285,7 +379,7 @@ function setupSimpleWorkspace(){
   if(document.body.classList.contains('focused-cleanup'))return;
   document.body.classList.add('simple-workspace');
   const workspace=$('workspace'),advanced=make('details','section advanced-options'),summary=make('summary','','高级选项');advanced.id='advanced-options';advanced.append(summary);
-  const visibleIds=new Set(['folder-browser','browse-controls','photo-wall','list-view','notice','operation-section','folder-note']);
+  const visibleIds=new Set(['folder-browser','workspace-filters','photo-wall','list-view','notice','operation-section','folder-note']);
   const children=[...workspace.children],quick=children[0],quickPanel=make('details','section');quickPanel.id='simple-organize';quickPanel.append(make('summary','','整理到新文件夹'),quick);
   for(const child of children){
     if(child===quick)continue;
@@ -293,8 +387,6 @@ function setupSimpleWorkspace(){
     if(!visible)advanced.append(child);
   }
   workspace.prepend(quickPanel);workspace.append(advanced);
-  const options=make('details','browse-options'),optionsSummary=make('summary','','筛选与排序'),fields=make('div','manage-controls');options.id='browse-options';optionsSummary.id='browse-options-summary';
-  fields.append($('sort'),$('photo-month'),$('source-folder'));options.append(optionsSummary,fields);$('browse-controls').append(options);$('selection-toolbar').append($('compare'));
   const hints=make('details','preview-hint');hints.append(make('summary','','预览说明'));
   for(const hint of [...workspace.children].filter(child=>child.classList.contains('preview-hint')))hints.append(hint);
   advanced.append(hints);
@@ -302,7 +394,7 @@ function setupSimpleWorkspace(){
   const log=make('details');log.id='operation-log';log.append(make('summary','','操作记录'),...$('operation-section').children);$('operation-section').replaceChildren(log);
   advanced.addEventListener('toggle',()=>document.body.classList.toggle('show-advanced',advanced.open));
   const header=$('workspace-header');header.replaceChildren(make('h1','',location.pathname.endsWith('/photos.html')?'照片':'照片和电影'),make('p','','浏览文件夹，查看或播放文件；不要的文件直接点“删除…”。删除前会让你确认，并移到废纸篓 / 回收站。'));
-  $('state').value='';
+  browse.state='';
 }
 setupCleanupEntry();setupSimpleWorkspace();
 loadExtras();load();wallUsers.load();
