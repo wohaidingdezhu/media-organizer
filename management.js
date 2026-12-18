@@ -145,7 +145,6 @@ function turnPicture(step){if(pictureCompare)return;const next=pictureIndex+step
 function syncBrowseControls(){
   bundleReview?.refresh();
   if(typeof syncExecutionControls==='function')syncExecutionControls();
-  for(const id of ['quick-choose','quick-preview','quick-destination','quick-save-settings','quick-all-batches','quick-correct'])$(id).disabled=saving||operating;
   if(typeof syncOrganizedCards==='function')syncOrganizedCards();
   if(typeof syncQuickIssueControls==='function')syncQuickIssueControls();
   batchFolder?.refresh();
@@ -314,7 +313,7 @@ async function previewOperation(mode,bundle=false,photoBundle=false,quick=false,
     if(revision!==executionCheckRevision||!executionChecking)return {cancelled:true};
     const abandoned=Symbol('cancelled-preview');
     const cancelled=new Promise(resolve=>{executionCheckCancel=()=>resolve(abandoned);});
-    const result=await Promise.race([api(quick?'api/operations/quick-preview':'api/operations/preview',quick?{destination:$('quick-destination').value.trim(),all_batches:$('quick-all-batches').checked}:{mode,bundle,photo_bundle:photoBundle,ids:explicitIds||[...selected],destination:$('destination').value.trim()}),cancelled]);
+    const result=await Promise.race([api(quick?'api/operations/quick-preview':'api/operations/preview',quick?{destination:quick.destination.trim(),all_batches:quick.all_batches}:{mode,bundle,photo_bundle:photoBundle,ids:explicitIds||[...selected],destination:$('destination').value.trim()}),cancelled]);
     if(result===abandoned||revision!==executionCheckRevision||!executionChecking)return {cancelled:true};
     executionChecking=false;clearExecutionWait();executionPreview=result;
     $('execution-help').textContent=mode==='trash'?'只将清单中的文件移到系统废纸篓 / 回收站，可恢复。其他文件保持原位置；若中途失败，停止后续项，请查看操作记录。':'只复制清单中的文件并保留原件；若中途失败，保留已成功项并停止后续项，请查看操作记录。';
@@ -334,8 +333,6 @@ async function previewOperation(mode,bundle=false,photoBundle=false,quick=false,
 $('copy-files').onclick=()=>previewOperation('copy');
 $('copy-bundles').onclick=()=>previewOperation('copy',true);
 $('copy-photo-bundles').onclick=()=>previewOperation('copy',false,true);
-$('quick-preview').onclick=()=>previewOperation('copy',false,false,true);
-$('quick-choose').onclick=async()=>{if(operating||saving)return;saving=true;render();try{const result=await api('api/operations/destination',{});if(result.destination)$('quick-destination').value=result.destination;}catch(err){error(err.message);}finally{saving=false;render();}};
 function notifyReview(type,detail){if(typeof CustomEvent==='function'&&typeof window!=='undefined'&&typeof window.dispatchEvent==='function')window.dispatchEvent(new CustomEvent(type,{detail}));}
 function cancelPreview(){
   const checking=executionChecking,mode=executionPreview?.mode||(checking?executionCheckMode:''),cancelCheck=executionCheckCancel;
@@ -514,25 +511,28 @@ window.addEventListener('focus',()=>{if(!executionPreview&&!saving){refreshOpera
 window.addEventListener('pagehide',()=>{monitorRevision++;clearTimeout(operationTimer);});
 
 // Source-scoped preferences, report-only exceptions and successful-copy browser.
-let quickSettings=null,organizedItems=[],organizedNode='',organizedPage=0,organizedFolderPage=0;
-async function loadQuickSettings(){
-  try{quickSettings=await api('api/organize-settings');$('quick-destination').value=quickSettings.destination;$('quick-all-batches').checked=quickSettings.all_batches;$('quick-settings-status').textContent=quickSettings.destination?'已读取当前扫描来源的常用设置。':'设置按扫描来源保存，换来源时分别记住。';}
-  catch(err){$('quick-settings-status').textContent='设置未读取：'+err.message;}
-}
-$('quick-save-settings').onclick=async()=>{
-  if(saving||operating)return;saving=true;render();
-  try{if(!quickSettings)quickSettings=await api('api/organize-settings');quickSettings=await api('api/organize-settings',{action:'preferences',revision:quickSettings.revision,destination:$('quick-destination').value.trim(),all_batches:$('quick-all-batches').checked});$('quick-settings-status').textContent='已记住当前来源的整理设置；每次执行仍会重新校验目标。';}
-  catch(err){error(err.message);}finally{saving=false;render();}
-};
-$('quick-correct').onclick=async()=>{
-  if(saving||operating)return;
-  const problemPaths = quickIssuePanel.selectedPaths();
-  const ids = problemPaths.length ? problemPaths.map(path => mediaIds[path]).filter(Boolean) : [...selected];
-  if(!ids.length||ids.length>200){error('请勾选 1–200 个媒体或问题项；附件需核对其主媒体。');return;}
-  const field=$('quick-correction-field').value,value=field==='region'?$('quick-region').value:field==='category'?$('quick-category').value:$('quick-month').value.trim().replace('-','/');
-  saving=true;render();try{if(!quickSettings)quickSettings=await api('api/organize-settings');quickSettings=await api('api/organize-settings',{action:'correct',revision:quickSettings.revision,ids,field,value});executionPreview=null;quickIssuePanel.clearSelection('分类修正已保存，问题勾选已清空；请重新预览更新清单。');$('quick-settings-status').textContent='分类修正已保存，原件未修改。请重新生成整理预览。';}
-  catch(err){error(err.message);}finally{saving=false;render();}
-};
+let organizedItems=[],organizedNode='',organizedPage=0,organizedFolderPage=0;
+const quickSettings=globalThis.mountQuickSettings($('quick-settings'),{
+  busy:()=>saving||operating,
+  lock(value){saving=value;render();},
+  read:()=>api('api/organize-settings'),
+  write:body=>api('api/organize-settings',body),
+  choose:()=>api('api/operations/destination',{}),
+  preview:values=>previewOperation('copy',false,false,values),
+  correctionIds(){
+    const paths=quickIssuePanel.selectedPaths();
+    const ids=paths.length?paths.map(path=>mediaIds[path]):[...selected];
+    if(!ids.length||ids.length>200||ids.some(id=>!id)){
+      error('请勾选 1–200 个媒体或问题项，附件需核对其主媒体。');
+      return null;
+    }
+    return ids;
+  },
+  corrected(){
+    executionPreview=null;
+    quickIssuePanel.clearSelection('分类修正已保存，问题勾选已清空，请重新预览更新清单。');
+  },
+});
 var quickIssuePanel = globalThis.mountIssueList($('quick-issue-panel'), error);
 function updateQuickIssues(preview) {
   quickIssuePanel.replace(preview, data?.items || []);
@@ -540,12 +540,8 @@ function updateQuickIssues(preview) {
 function syncQuickIssueControls() {
   const busy = saving || operating;
   quickIssuePanel?.updateControls(busy, mediaIds);
-  for (const id of ['quick-correction-field', 'quick-region', 'quick-month', 'quick-category']) {
-    $(id).disabled = busy;
-  }
+  quickSettings.refresh();
 }
-function syncQuickCorrectionField(){const field=$('quick-correction-field').value;for(const[id,expected]of [['quick-region','region'],['quick-month','month'],['quick-category','category']])$(id).hidden=field!==expected;}
-$('quick-correction-field').onchange=syncQuickCorrectionField;syncQuickCorrectionField();
 async function openOrganizedCopy(item,action,button,onError=error){
   if(operating||saving||organizedCopyPending(item.id)||!item.can_open)return;
   organizedPendingActions.set(item.id,action);
@@ -624,6 +620,6 @@ $('organized-previous').onclick=()=>{organizedPage--;renderOrganizedResults();};
 $('organized-folder-previous').onclick=()=>{organizedFolderPage--;renderOrganizedResults();};$('organized-folder-next').onclick=()=>{organizedFolderPage++;renderOrganizedResults();};
 // Initialize the organizing workspace once all controls are wired.
 syncExecutionControls();
-loadQuickSettings();
+quickSettings.load();
 refreshOrganizedResults();
 syncQuickIssueControls();

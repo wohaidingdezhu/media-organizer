@@ -726,7 +726,8 @@ def create_library_server(report_dir, output_dir, *, dashboard_url=None, pending
                 if route == "api/organization":
                     action = payload.get("action", "state")
                     if action == "target":
-                        result = operations.update_plan(lambda: get_organization().set_target(payload["id"], payload["target"]))
+                        result = operations.update_plan(lambda: get_organization().set_target(
+                            payload["id"], payload["target"], revision=payload.get("revision")))
                     elif action == "state":
                         result = operations.update_plan(lambda: get_organization().set_states(payload["ids"], payload["state"]))
                     elif action == 'folder-preview':

@@ -142,8 +142,7 @@ assert.deepEqual([...scope.selected],picks);assert.equal(pending.length,2);
     def test_quick_copy_escape_ignores_late_result_and_preserves_external_busy_state(self):
         self.node(SETUP + r'''
 (async()=>{
-$('quick-destination').value='C:\\generated\\copies';$('quick-all-batches').checked=true;
-const waiting=scope.previewOperation('copy',false,false,true);
+const waiting=scope.previewOperation('copy',false,false,{destination:'C:\\generated\\copies',all_batches:true});
 assert.equal(pending[0].route,'api/operations/quick-preview');assert(pending[0].body.all_batches);
 assert.equal(pending[0].body.destination,'C:\\generated\\copies');
 scope.operating=true;let prevented=false;

@@ -491,13 +491,22 @@ class ReportServerTests(unittest.TestCase):
 
     def test_organization_target_edit_api_validates_persists_and_restores(self):
         server = self.server()
-        item = json.loads(request(server, self.prefix + "api/organization")[1])["items"][0]
+        plan = json.loads(request(server, self.prefix + "api/organization")[1])
+        item = plan["items"][0]
         before = (self.report / "report.json").read_bytes()
         headers, body = request(server, self.prefix + "api/organization", "POST",
-                                {"action": "target", "id": item["id"], "target": "照片/自定义/photo.jpg"})
+                                {"action": "target", "id": item["id"], "target": "照片/自定义/photo.jpg",
+                                 "revision": plan["revision"]})
         self.assertIn("200 OK", headers)
         self.assertTrue(json.loads(body)["items"][0]["target_edited"])
         saved = (self.report / "organization-plan.json").read_bytes()
+        for target in (None, "照片/旧窗口/photo.jpg"):
+            headers, body = request(server, self.prefix + "api/organization", "POST",
+                                    {"action": "target", "id": item["id"], "target": target,
+                                     "revision": plan["revision"]})
+            self.assertIn("400 Bad Request", headers)
+            self.assertIn("整理计划已变化", json.loads(body)["error"])
+            self.assertEqual((self.report / "organization-plan.json").read_bytes(), saved)
         for payload in ({"action": "target", "id": item["id"], "target": "../escape.jpg"},
                         {"action": "target", "id": item["id"]}, {"action": "move"}):
             headers, _ = request(server, self.prefix + "api/organization", "POST", payload)

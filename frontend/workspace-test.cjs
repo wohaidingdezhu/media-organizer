@@ -28,7 +28,7 @@ async function until(fn, reason) {
   assert.fail(reason);
 }
 
-function fixture(html, route, initialJobs = [], sourceItems = items) {
+function fixture(html, route, initialJobs = [], sourceItems = items, readSettings = null) {
   const errors = [];
   const console = new VirtualConsole();
   console.on('jsdomError', error => errors.push(error.message));
@@ -67,7 +67,7 @@ function fixture(html, route, initialJobs = [], sourceItems = items) {
             if(payload?.action==='folder-preview')return reply({folder:payload.folder,revision:'r',
               changed_count:payload.ids.length,reset_count:payload.ids.length,
               items:sourceItems.filter(item=>payload.ids.includes(item.id)).map(item=>({id:item.id,path:item.path,before:item.suggested_path,after:payload.folder+'/'+item.name,changed:true}))});
-            return reply({items:sourceItems, counts: {total: sourceItems.length, pending: sourceItems.length, include: 0, hold: 0}, folder_count: 1, review: {blocked: 0}});
+            return reply({revision:'initial', items:sourceItems, counts: {total: sourceItems.length, pending: sourceItems.length, include: 0, hold: 0}, folder_count: 1, review: {blocked: 0}});
           case 'api/photos':
             return reply({items: sourceItems.filter(item => item.kind === '照片').map(item => ({...item, month: '2026/11', preview: 'previews/sample.png'}))});
           case 'api/users':
@@ -107,7 +107,7 @@ function fixture(html, route, initialJobs = [], sourceItems = items) {
             }));
             return reply({items:[], message:'生成样例记录'});
           case 'api/organize-settings':
-            return reply({destination: '', all_batches: false});
+            return reply(readSettings ? await readSettings() : {destination: '', all_batches: false, revision:'r1'});
           case 'api/duplicates':
             if (++dupeLoads === 1) return {ok: false, json: async () => ({error: '临时读取失败'})};
             return reply({groups, warnings: [], counts: {groups: 11, files: 221, redundant_logical_bytes: 2520}});
@@ -948,6 +948,112 @@ async function verifyBrowseSelectionScope() {
   }
 }
 
+async function verifyQuickSettings() {
+  let finishRead;
+  const delayed = new Promise(resolve => {finishRead=resolve;});
+  const {dom,errors,calls} = fixture(organize,'organize.html',[],items,()=>delayed);
+  const node = id => get(dom.window.document,id);
+  try {
+    await until(()=>node('quick-destination')?.disabled===false,'editable while loading settings');
+    const destination = 'G:\\新目录\\副本';
+    change(dom.window,node('quick-destination'),destination);
+    assert(node('quick-save-settings').disabled);
+    finishRead({revision:'initial',destination:'/generated/old',all_batches:true});
+    await until(()=>!node('quick-save-settings').disabled,'settings loaded');
+    assert.equal(node('quick-destination').value,destination);
+    assert.equal(node('quick-all-batches').checked,false,'late read must not broaden the draft');
+    const writes=[];
+    const originalFetch=dom.window.fetch;
+    dom.window.fetch=(path,options)=>{
+      if(path!=='api/organize-settings')return originalFetch(path,options);
+      if(!options?.body)return Promise.resolve({ok:true,json:async()=>({revision:'new',destination:'',all_batches:true})});
+      return new Promise((resolve,reject)=>writes.push({payload:JSON.parse(options.body),resolve,reject}));
+    };
+    node('quick-save-settings').click();
+    node('quick-save-settings').click();
+    assert.equal(writes.length,1);
+    assert(node('quick-destination').disabled && node('quick-correct').disabled);
+    assert.deepEqual(writes[0].payload,{action:'preferences',destination,all_batches:false,revision:'initial'});
+    writes[0].reject(Error('设置已变化'));
+    await until(()=>node('quick-reload')&&!node('quick-reload').disabled,'settings can be read again');
+    node('quick-reload').click();
+    await until(()=>!node('quick-reload'),'updated revision');
+    assert.equal(node('quick-destination').value,destination);
+    node('quick-save-settings').click();
+    assert.deepEqual(writes[1].payload,{...writes[0].payload,revision:'new'});
+    writes[1].resolve({ok:true,json:async()=>({revision:'saved',destination,all_batches:false})});
+    await until(()=>!node('quick-preview').disabled,'retry successful');
+    node('quick-preview').click();
+    const preview=calls.find(call=>call.path==='api/operations/quick-preview');
+    assert.deepEqual(preview.payload,{destination,all_batches:false});
+    assert(!calls.some(call=>call.path==='api/operations/start'));
+    assert.deepEqual(errors,[]);
+  } finally { dom.window.close(); }
+}
+
+async function verifyTargetEditor() {
+  const {dom,errors} = fixture(organize,'organize.html');
+  const node = id => get(dom.window.document,id);
+  const edit = () => node('rows').querySelector('button[aria-label^="调整分类位置"]');
+  const run = code=>dom.window.eval(code);
+  try {
+    await until(()=>edit()?.disabled===false,'editor ready');
+    run('selected=new Set(data.items.slice(0,104).map(item=>item.id));page=2;render()');
+    change(dom.window,node('risk'),'selected');
+    node('next').click();
+    node('next').click();
+    const picks=Array.from(run('selected'));
+    assert.equal(picks.length,104);
+    const pending=[];
+    const originalFetch=dom.window.fetch;
+    dom.window.fetch=(path,options)=>{
+      if(path!=='api/organization')return originalFetch(path,options);
+      return new Promise((resolve,reject)=>pending.push({payload:JSON.parse(options.body),resolve,reject}));
+    };
+    edit().click();
+    const target='旅行/自定义.jpg';
+    change(dom.window,node('editor-target'),target);
+    node('editor-save').click();
+    node('editor-save').click();
+    assert.equal(pending.length,1);
+    assert.deepEqual(pending[0].payload,{action:'target',id:identifier(101),target,revision:'initial'});
+    const cancel=new dom.window.Event('cancel',{cancelable:true});
+    node('target-editor').dispatchEvent(cancel);
+    assert(cancel.defaultPrevented && node('target-editor').open && node('editor-cancel').disabled);
+    pending[0].reject(Error('暂时无法保存'));
+    await until(()=>!node('editor-error').hidden,'path save error');
+    assert.equal(node('editor-target').value,target);
+    assert.equal(dom.window.document.activeElement,node('editor-target'));
+    assert.deepEqual(Array.from(run('selected')),picks);
+    node('editor-save').click();
+    const updated={...run('data'),revision:'saved',items:items.map((item,i)=>i===100 ?
+      {...item,suggested_path:target,target_edited:true}:item)};
+    pending[1].resolve({ok:true,json:async()=>updated});
+    await until(()=>!node('target-editor').open,'editor saved');
+    assert.deepEqual(Array.from(run('selected')),picks);
+    assert.equal(node('risk').value,'selected');
+    assert.equal(run('page'),2);
+    edit().click();
+    assert.equal(node('editor-target').value,target);
+    node('editor-cancel').click();
+    change(dom.window,node('folder'),'照片');
+    node('select-all-current').click();
+    assert(run('selected.size')>1);
+    const count=run('selected.size');
+    edit().click();
+    change(dom.window,node('editor-target'),'旅行/又一张.jpg');
+    node('editor-save').click();
+    assert.equal(pending[2].payload.revision,'saved');
+    const changed=updated.items.map(item=>item.id===pending[2].payload.id ?
+      {...item,suggested_path:pending[2].payload.target,target_edited:true}:item);
+    pending[2].resolve({ok:true,json:async()=>({...updated,items:changed})});
+    await until(()=>!node('target-editor').open,'moved outside current folder filter');
+    assert.equal(run('selected.size'),count-1);
+    assert(!run('selected').has(pending[2].payload.id));
+    assert.deepEqual(errors,[]);
+  } finally { dom.window.close(); }
+}
+
 async function verifyWorkspaceSelectionScale() {
   const {dom,calls,errors} = fixture(organize, 'organize.html');
   const node = id => get(dom.window.document,id);
@@ -966,6 +1072,12 @@ async function verifyWorkspaceSelectionScale() {
     reads=0;
     const fetchForScale=dom.window.fetch;
     dom.window.fetch=async()=>({ok:false,json:async()=>({error:'模拟超时'})});
+    node('rows').querySelector('button[aria-label^="调整分类位置"]').click();
+    change(dom.window,node('editor-target'),'目标/样例.jpg');
+    node('editor-save').click();
+    await until(()=>node('editor-error')?.textContent.includes('模拟超时'),'editor failure on large report');
+    node('editor-cancel').click();
+    assert.equal(reads,0,'editing and retryable errors must leave the large report untouched');
     node('batch-folder').click();
     change(dom.window,node('batch-folder-input'),'目标/新目录');
     node('batch-folder-preview').click();
@@ -1560,7 +1672,7 @@ async function verifyOperationRecovery() {
   }
 }
 
-(async () => { await verifyDuplicates(); await verifyCancelledDuplicateReview(); await verifyWorkspace(); await verifyOperationProgress(); await verifyOperationRecovery(); await verifyBatchFolderReviewContext(); await verifyBatchFolderPendingControls(); await verifyPhotoViewerFallback(); await verifyPhotoViewerActions(); await verifySharedOriginalOpen(); await verifySharedVideoOpen(); await verifyFilterTransitions();await verifyBrowseSelectionScope(); await verifyWorkspaceBatchLimits(); await verifyWorkspaceSelectionScale(); await verifyFolderTreeReuse(); await verifyBundleReviewFlow(); await verifyBasketControls(); await verifyWallUserControls(); await verifyLargeConfirmation(); await verifyExternalBatchConfirmation(); await verifyCancellablePreviewWait(); await verifyPendingSubmission(); await verifyResultNavigation(); await verifyOrganizedCopyCards(); })().catch(error => {
+(async () => { await verifyQuickSettings(); await verifyTargetEditor(); await verifyDuplicates(); await verifyCancelledDuplicateReview(); await verifyWorkspace(); await verifyOperationProgress(); await verifyOperationRecovery(); await verifyBatchFolderReviewContext(); await verifyBatchFolderPendingControls(); await verifyPhotoViewerFallback(); await verifyPhotoViewerActions(); await verifySharedOriginalOpen(); await verifySharedVideoOpen(); await verifyFilterTransitions();await verifyBrowseSelectionScope(); await verifyWorkspaceBatchLimits(); await verifyWorkspaceSelectionScale(); await verifyFolderTreeReuse(); await verifyBundleReviewFlow(); await verifyBasketControls(); await verifyWallUserControls(); await verifyLargeConfirmation(); await verifyExternalBatchConfirmation(); await verifyCancellablePreviewWait(); await verifyPendingSubmission(); await verifyResultNavigation(); await verifyOrganizedCopyCards(); })().catch(error => {
   console.error(error);
   process.exitCode = 1;
 });

@@ -11,6 +11,7 @@ import json
 import math
 import portable_fs as os
 from pathlib import Path, PurePosixPath, PureWindowsPath
+import re
 import secrets
 import stat
 import threading
@@ -23,6 +24,10 @@ MAX_UPDATE_IDS = 1000
 STATES = frozenset({"pending", "include", "hold"})
 _LOCKS = {}
 _LOCKS_GUARD = threading.Lock()
+_WINDOWS_RESERVED = frozenset({
+    "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
+    *(f"{prefix}{number}" for prefix in ("COM", "LPT") for number in "123456789¹²³"),
+})
 
 
 def _target_error(value):
@@ -43,11 +48,8 @@ def _target_error(value):
 
 
 def invalid_windows_name(part):
-    import re
     return (bool(re.search(r'[<>:"|?*]', part)) or part.endswith((" ", "."))
-            or part.split(".", 1)[0].rstrip().upper() in
-            {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
-             *[f"{prefix}{number}" for prefix in ("COM", "LPT") for number in "123456789¹²³"]})
+            or part.split(".", 1)[0].rstrip().upper() in _WINDOWS_RESERVED)
 
 
 def _canonical_target(value):
@@ -126,10 +128,12 @@ class OrganizationPlan:
         targets = {}
         for record in self._items:
             target = overrides.get(record["id"], record["suggested_path"])
-            error = _target_error(target)
+            # 原建议的格式在构造时已验证，冲突仍须按本次完整计划重新计算。
+            edited = target != record["suggested_path"]
+            error = _target_error(target) if edited else record["blocked_reason"]
             item = {**record, "suggested_path": target,
                     "original_suggested_path": record["suggested_path"],
-                    "target_edited": target != record["suggested_path"],
+                    "target_edited": edited,
                     "selectable": not error, "blocked_reason": error}
             items.append(item)
             if not error:
@@ -152,7 +156,7 @@ class OrganizationPlan:
         return os.open(self.report_dir, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
                        | getattr(os, "O_NOFOLLOW", 0))
 
-    def _load(self, directory):
+    def _read_state(self, directory):
         try:
             descriptor = os.open(STATE_FILE, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
                                  | getattr(os, "O_NONBLOCK", 0), dir_fd=directory)
@@ -183,8 +187,21 @@ class OrganizationPlan:
         for identifier, state in states.items():
             if identifier not in self._by_id or not isinstance(state, str) or state not in STATES:
                 raise ValueError("整理计划含无效文件标识或状态")
-        self._validate_included(states, self._effective_items(overrides))
         return states, overrides
+
+    def _load(self, directory):
+        states, overrides = self._read_state(directory)
+        # 修改路径前仍要检查已纳入项。没有已纳入项时，旧路径无需整表比对。
+        if "include" in states.values():
+            self._validate_included(states, self._effective_items(overrides))
+        return states, overrides
+
+    def _load_review(self, directory):
+        # 只改核对状态不会改变目标冲突。同一把锁内复用结果，不跨请求缓存。
+        states, overrides = self._read_state(directory)
+        items = self._effective_items(overrides)
+        self._validate_included(states, items)
+        return states, overrides, items
 
     @staticmethod
     def _validate_included(states, items):
@@ -214,12 +231,11 @@ class OrganizationPlan:
             except FileNotFoundError:
                 pass
 
-    def _snapshot(self, states, overrides):
+    def _snapshot(self, states, overrides, items):
         counts = {"total": len(self._items), "pending": 0, "include": 0, "hold": 0}
-        items, folders = [], {}
-        for record in self._effective_items(overrides):
-            item = {**record, "state": states.get(record["id"], "pending")}
-            items.append(item)
+        folders = {}
+        for item in items:
+            item["state"] = states.get(item["id"], "pending")
             counts[item["state"]] += 1
             if not item["selectable"]:
                 continue
@@ -281,7 +297,7 @@ class OrganizationPlan:
         if blocked:
             raise ValueError(blocked['blocked_reason'] + '：' + blocked['suggested_path'] + '；整批未保存')
         self._validate_included(next_states, items)
-        return next_states, next_targets, changes
+        return next_states, next_targets, changes, items
 
     def _resolve_names(self, targets, overrides, resolve_ids):
         """Suggest deterministic photo suffixes against the complete current plan."""
@@ -331,7 +347,7 @@ class OrganizationPlan:
                 digest = hashlib.sha256(json.dumps([current, targets], sort_keys=True, ensure_ascii=False).encode('utf-8')).hexdigest()
                 if apply and expected_digest is not None and expected_digest != digest:
                     raise ValueError('目录模板或同名建议已变化，请重新预览；整批未保存')
-                states, overrides, changes = self._target_changes(targets, states, overrides)
+                states, overrides, changes, _ = self._target_changes(targets, states, overrides)
                 for change in changes:
                     change['name_conflict'] = change['id'] in conflicts
                     change['proposed_before_suffix'] = conflicts.get(change['id'], '')
@@ -350,7 +366,7 @@ class OrganizationPlan:
             directory = self._open_directory()
             try:
                 states, overrides = self._load(directory)
-                _, _, changes = self._folder_changes(ids, folder, states, overrides)
+                _, _, changes, _ = self._folder_changes(ids, folder, states, overrides)
                 return {'revision': self._revision(states, overrides), 'folder': folder, 'items': changes,
                         'changed_count': sum(item['changed'] for item in changes),
                         'reset_count': sum(item['changed'] and item['state'] != 'pending' for item in changes)}
@@ -365,9 +381,9 @@ class OrganizationPlan:
                 states, overrides = self._load(directory)
                 if not isinstance(revision, str) or revision != self._revision(states, overrides):
                     raise ValueError('整理计划已变化，请读取最新进度后重新预览；整批未保存')
-                states, overrides, _ = self._folder_changes(ids, folder, states, overrides)
+                states, overrides, _, items = self._folder_changes(ids, folder, states, overrides)
                 self._save(directory, states, overrides)
-                return self._snapshot(states, overrides)
+                return self._snapshot(states, overrides, items)
             finally:
                 os.close(directory)
 
@@ -375,7 +391,7 @@ class OrganizationPlan:
         with self._lock:
             directory = self._open_directory()
             try:
-                return self._snapshot(*self._load(directory))
+                return self._snapshot(*self._load_review(directory))
             finally:
                 os.close(directory)
 
@@ -389,19 +405,19 @@ class OrganizationPlan:
         with self._lock:
             directory = self._open_directory()
             try:
-                states, overrides = self._load(directory)
+                states, overrides, items = self._load_review(directory)
                 for identifier in ids:
                     if state == "pending":
                         states.pop(identifier, None)
                     else:
                         states[identifier] = state
-                self._validate_included(states, self._effective_items(overrides))
+                self._validate_included(states, items)
                 self._save(directory, states, overrides)
-                return self._snapshot(states, overrides)
+                return self._snapshot(states, overrides, items)
             finally:
                 os.close(directory)
 
-    def set_target(self, identifier, target):
+    def set_target(self, identifier, target, *, revision=None):
         """Change a proposal only; None restores the scan's original proposal."""
         if not isinstance(identifier, str) or identifier not in self._by_id:
             raise ValueError("文件标识不属于当前扫描报告")
@@ -413,6 +429,8 @@ class OrganizationPlan:
             directory = self._open_directory()
             try:
                 states, overrides = self._load(directory)
+                if revision is not None and revision != self._revision(states, overrides):
+                    raise ValueError('整理计划已变化，请刷新计划并核对后再调整分类位置')
                 previous = overrides.get(identifier, self._by_id[identifier]["suggested_path"])
                 if target is None or target == self._by_id[identifier]["suggested_path"]:
                     overrides.pop(identifier, None)
@@ -428,7 +446,7 @@ class OrganizationPlan:
                     if states.get(item["id"]) == "include" and not item["selectable"]:
                         raise ValueError(f"会与已纳入文件“{item['name']}”冲突；请先将该项恢复待核对")
                 self._save(directory, states, overrides)
-                return self._snapshot(states, overrides)
+                return self._snapshot(states, overrides, items)
             finally:
                 os.close(directory)
 

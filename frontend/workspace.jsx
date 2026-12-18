@@ -24,6 +24,8 @@ import {mountDuplicateReview} from './duplicate-review.jsx';
 
 import {mountStoragePanel} from './storage-panel.jsx';
 
+import {mountQuickSettings} from './quick-settings.jsx';
+import {mountTargetEditor} from './target-editor.jsx';
 import {mountWorkspaceControls} from './workspace-controls.jsx';
 import {mountWorkspaceMedia} from './workspace-media.jsx';
 
@@ -35,6 +37,8 @@ globalThis.mountCenterReview = mountCenterReview;
 globalThis.mountCenterGallery = mountCenterGallery;
 globalThis.createManagementFolderBrowser = createManagementFolderBrowser;
 globalThis.mountUserWorkspace = mountUserWorkspace;
+globalThis.mountQuickSettings = mountQuickSettings;
+globalThis.mountTargetEditor = mountTargetEditor;
 globalThis.mountWorkspaceControls = mountWorkspaceControls;
 globalThis.mountWorkspaceMedia = mountWorkspaceMedia;
 globalThis.mountStoragePanel = mountStoragePanel;

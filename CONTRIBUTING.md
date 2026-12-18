@@ -27,7 +27,7 @@
 | --- | --- | --- |
 | 启动页 `dashboard.html` | 扫描目录选择、扫描进度与记录、长期资料库卡片和目录、备份与恢复 | 导航与历史、扫描提交与选项、自动更新设置 |
 | 媒体中心 `center.html` | 媒体卡片、详情、相册与目录卡片、标签、重复与相似核对、共用弹窗 | 筛选和导航控件、合集表单、目录设置、批次入口 |
-| 整理与照片 `organize.html`、`photos.html` | 主筛选、批量操作工具栏和表头勾选框、表格、照片墙、目录、检查清单、精确分组、空间统计、操作记录卡片（进度、筛选分页、安全停止与未处理项核对）、照片大图与并排对比、照片和影片整组核对、批量调整分类目录、候选篮与用户名工具栏、操作确认清单与提交控件、整理结果目录、路径与媒体卡片 | 单项路径编辑、整理设置 |
+| 整理与照片 `organize.html`、`photos.html` | 主筛选、批量操作工具栏和表头勾选框、表格、照片墙、目录、检查清单、精确分组、空间统计、操作记录卡片（进度、筛选分页、安全停止与未处理项核对）、照片大图与并排对比、照片和影片整组核对、批量调整分类目录、候选篮与用户名工具栏、操作确认清单与提交控件、整理结果目录、路径与媒体卡片、单项路径编辑、整理设置和批量分类修正 | 整理结果筛选和分页、手动复制目标选择、刷新和导出 |
 | 用户分类 `users.html` | 用户管理、归属、批量分类预览和确认 | — |
 | 扫描报告 `report.html` | 可离线使用的分类建议、通过本机服务使用的共享弹窗 | 旧报告的聚焦、相似候选分页、行内操作入口 |
 | 影片海报墙 `library.html` | 通过本机服务使用的共享弹窗、用户名工具栏 | 海报墙、搜索和筛选、影片详情与分组编辑 |
@@ -39,6 +39,12 @@
 查看 `selectionState` 时，先区分本页可选文件与跨页勾选。前者决定表头全选和半选状态，后者决定总大小、复制和删除等按钮是否可用。按钮状态只提供交互提示，文件身份、预览和确认仍由原有操作流程校验。
 
 在 [页面测试](frontend/workspace-test.cjs) 中对照 `verifyFilterTransitions` 与 `verifyWorkspaceBatchLimits`。前者验证跨页勾选 100 项后取消输入仍保留勾选，后者验证 201 项退回 200 项时哪些操作重新可用。修改组件后运行 `npm run build:ui`，再运行 `python -m unittest test_compact_browsing test_library_server.ReportServerTests.test_react_workspaces_keep_duplicate_and_cleanup_workflows`。
+
+### 从修改一条路径学习版本校验
+
+点击“调整分类位置”后，[编辑弹窗](frontend/target-editor.jsx) 记住打开时的计划版本。[页面](organization.html) 的 `changeTarget` 连同版本一起提交路径。[整理计划](organization_plan.py) 的 `set_target` 在锁内检查版本、同名和目录冲突，成功后才返回新清单。对照 `set_states`，只改核对状态时，锁内可以复用同一份路径检查结果。修改路径时，必须按新目标重新检查全部冲突。
+
+练习时先读 [页面测试](frontend/workspace-test.cjs) 的 `verifyTargetEditor` 和 `verifyQuickSettings`。试着把设置响应推迟到用户输入之后，观察 [整理设置](frontend/quick-settings.jsx) 如何保留目标目录和分批范围。运行 `python -m unittest test_organization_plan test_library_server.ReportServerTests.test_organization_target_edit_api_validates_persists_and_restores test_library_server.ReportServerTests.test_react_workspaces_keep_duplicate_and_cleanup_workflows` 验证过期提交和跨页勾选。
 
 ### 从“勾选本组”学习一次完整的界面交互
 
