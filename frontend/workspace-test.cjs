@@ -201,6 +201,16 @@ async function verifyCancelledDuplicateReview() {
     node('duplicate-retry').click();
     await until(() => articles().length === 10, 'photo and video duplicate groups ready');
     const photoGroup = articles()[0], videoGroup = articles()[1];
+    // 在主清单跨三页勾选后，单独核对 201 张照片，再切到两段视频。
+    const run = code => dom.window.eval(code);
+    run('selected=new Set(data.items.slice(0,104).map(item=>item.id));browse.risk="selected";page=2;render()');
+    const picks = Array.from(run('selected'));
+    const unchanged = () => {
+      assert.equal(run('selected.size'),104,'independent duplicate preview replaced the main batch');
+      assert.deepEqual(Array.from(run('selected')),picks);
+      assert.equal(run('browse.risk'),'selected');
+      assert.equal(run('page'),2);
+    };
     for (const count of [100, 150, 200, 201]) {
       [...photoGroup.querySelectorAll('button')].find(button => button.textContent.startsWith('再显示')).click();
       await until(() => photoGroup.querySelectorAll('.duplicate-member').length === count, 'expand photo group');
@@ -213,7 +223,7 @@ async function verifyCancelledDuplicateReview() {
     node('execution-cancel').click();
     const keeper = videoGroup.querySelector('[aria-label="选作本组保留项 Video 0 0"]');
     await until(() => !keeper.disabled, 'cancel releases review before old response');
-    assert.equal(dom.window.eval('selected.size'), 200);
+    unchanged();
     keeper.click();await until(() => !preview(videoGroup).disabled, 'video keeper remains available');
     preview(videoGroup).click();assert.equal(previewRequests.length, 2);
     assert.deepEqual(calls.filter(call => call.path === 'api/operations/preview')[1].payload.ids, [groups[1].items[1].id]);
@@ -227,12 +237,14 @@ async function verifyCancelledDuplicateReview() {
     assert(videoGroup.querySelector('.error').textContent.includes('当前视频组磁盘断连'));
     assert(!photoGroup.querySelector('.error'));
     assert.equal(keeper.getAttribute('aria-pressed'), 'true');
+    unchanged();
 
     preview(videoGroup).click();previewRequests[2].resolve();
     await until(() => node('execution').open && !dom.window.eval('saving'), 'video retry reaches confirmation');
     assert(node('execution-items').textContent.includes(groups[1].items[1].path));
     assert(!node('execution-confirm').checked && node('execution-start').disabled);
     node('execution-cancel').click();
+    unchanged();
     assert.equal(calls.filter(call => call.path === 'api/operations/start').length, 0);
     assert.deepEqual(errors, []);
   } finally {
@@ -1165,6 +1177,12 @@ async function verifyWorkspaceSelectionScale() {
     assert.equal(dom.window.eval('selected.size'),105);
     assert.equal(reads,0,'waiting and failed saves must not refilter 50,000 report rows');
     dom.window.fetch=fetchForScale;
+    const waiting=dom.window.eval("previewOperation('trash')");
+    assert(node('execution').open);
+    node('execution-cancel').click();
+    await waiting;
+    assert.equal(reads,0,'opening and cancelling a preview must not refilter 50,000 report rows');
+    assert.equal(dom.window.eval('selected.size'),105);
     dom.window.eval('visible=generated;page=0;renderWorkspacePage()');
     reads=0;
     node('next').click();

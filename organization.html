@@ -200,8 +200,8 @@ function render(changedFilter){
   $('review-progress').value=total?100*reviewed/total:0;
   for(const id of ['csv','json']){const disabled=saving||!data.counts.include;$(id).classList.toggle('disabled',disabled);$(id).setAttribute('aria-disabled',String(disabled));}
   folderBrowser.prepare(browse.kind);
-  // 等待保存或请求失败时，数据、排序与筛选均未变化。仅刷新可操作状态。
-  if(changedFilter==='review-busy'){
+  // 预览、取消等待和保存失败时，数据、排序与筛选均未变化。仅刷新可操作状态。
+  if(changedFilter==='controls-only'){
     renderWorkspaceSections();
     return;
   }
@@ -280,8 +280,8 @@ async function save(state){
   saving=true;
   error();
   showReviewStatus('正在保存 '+ids.length+' 项核对进度…');
-  render('review-busy');
-  let message,reason='review-busy';
+  render('controls-only');
+  let message,reason='controls-only';
   try{
     data=await request({ids,state,revision});
     if(browse.risk!=='selected')selected.clear();

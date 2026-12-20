@@ -75,6 +75,12 @@ python -m unittest test_photo_bundle_audit test_movie_bundle_audit test_library_
 
 运行 `node frontend/batch-folder-test.cjs` 可验证 104 个文件的版本冲突与重试。再看 [页面回归](frontend/workspace-test.cjs) 中的 `verifyBatchFolderPendingControls` 和 `verifyWorkspaceSelectionScale`，分别检查 200 项混合媒体与 5 万行报告。后者统计页面读取的报告行数，不衡量磁盘速度。
 
+### 精确重复预览与主清单的勾选范围
+
+从 [分组组件](frontend/duplicate-review.jsx) 进入 [分组预览](duplicate_review.js)，检查保留项与副本是否仍在当前媒体映射中。再看 [确认流程](management.js) 的 `previewOperation` 和 `submitExecution`。本组副本单独发给预览接口，确认时只提交服务端令牌。收到有效操作编号后，才从主清单勾选中移除本组成员，包括保留项，以免下次批量清理又选中它。
+
+运行 `python -m unittest test_preview_wait` 检查取消、迟到响应与连续提交。对照 [页面回归](frontend/workspace-test.cjs) 的 `verifyCancelledDuplicateReview`，核对 104 项跨页选择在取消 200 个副本的预览后是否仍留在第三页。
+
 ## 每次功能改动的验证
 
 1. 确认同一功能在两平台的入口、正常流程、取消和失败处理；需要原生接口时一并实现两平台适配。

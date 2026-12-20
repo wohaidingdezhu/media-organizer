@@ -46,7 +46,7 @@ const first=duplicateActions.preview(a,[b]);$('execution-cancel').onclick();
 scope.error('另一次请求的错误');pending[0].resolve(reply('abandoned'));
 await first;
 assert($('error').textContent.includes('另一次请求的错误'));
-assert.deepEqual([...scope.selected],[b.id]);assert.equal(pending.length,1);
+assert.deepEqual([...scope.selected],picks);assert.equal(pending.length,1);
 })().catch(error=>{console.error(error);process.exitCode=1;});
 ''')
 
@@ -55,8 +55,54 @@ assert.deepEqual([...scope.selected],[b.id]);assert.equal(pending.length,1);
 (async()=>{
 const first=duplicateActions.preview(a,[b]);pending[0].reject(Error('本组文件已变化'));
 await assert.rejects(first,/本组文件已变化/);
-assert(!scope.saving&&!$('execution').open);assert.deepEqual([...scope.selected],[b.id]);
+assert(!scope.saving&&!$('execution').open);assert.deepEqual([...scope.selected],picks);
 assert.equal(intervals.size,0);assert.equal(pending.length,1);
+})().catch(error=>{console.error(error);process.exitCode=1;});
+''')
+
+    def test_duplicate_start_removes_only_this_group_and_does_not_leak_the_keeper(self):
+        self.node(SETUP + DUPLICATE_SETUP + r'''
+vm.runInContext(management.slice(management.indexOf('async function submitExecution('),management.indexOf('function activeOperation(')),scope);
+Object.assign(scope,{monitorRevision:0,operationTimer:null,clearTimeout(){},refreshOperations(){},browse:{risk:'selected'}});
+(async()=>{
+const unrelated=picks.slice(0,102);
+async function confirm(preview,token){
+  const check=pending.shift();
+  assert.deepEqual([...check.body.ids],[b.id]);
+  check.resolve({mode:'trash',token,items:[b],bytes:12});
+  await preview;
+  $('execution-confirm').checked=true;
+  $('execution-confirm').onchange();
+  const starting=scope.submitExecution();
+  await scope.submitExecution();
+  assert.equal(pending.length,1);
+  const request=pending.shift();
+  assert.equal(request.route,'api/operations/start');
+  assert.deepEqual({...request.body},{token});
+  assert.deepEqual([...scope.selected],[...unrelated,a.id,b.id]);
+  request.resolve({id:'e'.repeat(24)});
+  await starting;
+  assert.equal(scope.browse.risk,'selected');
+}
+scope.selected=new Set([...unrelated,a.id,b.id]);
+await confirm(duplicateActions.preview(a,[b]),'group');
+assert.deepEqual([...scope.selected],unrelated);
+scope.operating=false;
+scope.selected.add(a.id);scope.selected.add(b.id);
+await confirm(scope.previewTrashItem(b),'single');
+assert.deepEqual([...scope.selected],[...unrelated,a.id]);
+})().catch(error=>{console.error(error);process.exitCode=1;});
+''')
+
+    def test_invalid_or_already_handled_duplicate_members_cannot_replace_picks(self):
+        self.node(SETUP + DUPLICATE_SETUP + r'''
+(async()=>{
+await assert.rejects(duplicateActions.preview(a,[a]),/重新核对/);
+await assert.rejects(duplicateActions.preview(a,[{path:'missing'}]),/重新核对/);
+scope.handledTrash.add(a.path);
+await assert.rejects(duplicateActions.preview(a,[b]),/重新核对/);
+assert.equal(pending.length,0);
+assert.deepEqual([...scope.selected],picks);
 })().catch(error=>{console.error(error);process.exitCode=1;});
 ''')
 

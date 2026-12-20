@@ -196,5 +196,20 @@ setup(scope, tag=>new Element(tag), node=>nodes.set(node.id,node));
         self.node(self.ui_fixture() + r"""
 vm.createContext(scope);const source=fs.readFileSync(process.argv[1],'utf8');
 Object.assign(scope,{browse:{},executionPreview:{token:'generated'},executionConfirmed:true,executionSubmitting:false,syncExecutionControls(){},monitorRevision:0,operationTimer:null,clearTimeout(){},error(){},refreshOperations(){},render(){}});vm.runInContext(source.slice(source.indexOf('async function submitExecution('),source.indexOf('function activeOperation')),scope);
-(async()=>{for(const mode of ['selected','copied','failed']){scope.executionPreview={token:'generated'};scope.operating=false;scope.selected=new Set(['jpg','raw']);scope.executionConfirmed=true;scope.browse.risk=mode==='failed'?'selected':mode;scope.api=async()=>{if(mode==='failed')throw Error('not confirmed');return {};};await scope.submitExecution();if(mode==='failed'){if(scope.selected.size!==2||scope.browse.risk!=='selected')throw Error('unconfirmed start changed selection');}else if(scope.selected.size||scope.browse.risk!==(mode==='selected'?'':mode))throw Error('wrong post-start filter '+mode);}})().catch(e=>{console.error(e);process.exitCode=1;});
+(async()=>{
+  for(const mode of ['selected','copied','failed','missing']){
+    const uncertain=mode==='failed'||mode==='missing';
+    scope.executionPreview={token:'generated'};
+    scope.operating=false;scope.selected=new Set(['jpg','raw']);scope.executionConfirmed=true;
+    scope.browse.risk=uncertain?'selected':mode;
+    scope.api=async()=>{
+      if(mode==='failed')throw Error('not confirmed');
+      return mode==='missing'?{}:{id:'a'.repeat(24)};
+    };
+    await scope.submitExecution();
+    if(uncertain){
+      if(scope.selected.size!==2||scope.browse.risk!=='selected')throw Error('unconfirmed start changed selection');
+    }else if(scope.selected.size||scope.browse.risk!==(mode==='selected'?'':mode))throw Error('wrong post-start filter '+mode);
+  }
+})().catch(e=>{console.error(e);process.exitCode=1;});
 """)

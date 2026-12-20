@@ -264,7 +264,7 @@ $('choose-destination').onclick=async()=>{
   }catch(err){error(err.message);}
   finally{saving=false;button.textContent=label;render();}
 };
-let executionPage=0, executionKeeper='', executionRowsView, executionControlsView;
+let executionPage=0, executionRowsView, executionControlsView;
 let executionConfirmed=false,executionSubmitting=false;
 // Cancelling abandons only this check; its response must not affect a later dialog.
 let executionChecking=false,executionCheckRevision=0,executionCheckTimer=null,executionCheckCancel=null,executionCheckMode='',executionWaiting='';
@@ -291,17 +291,19 @@ function renderExecutionPreview(){
   const pages=Math.max(1,Math.ceil((result.items.length+(result.skipped||[]).length)/100));
   executionPage=Math.max(0,Math.min(executionPage,pages-1));
   if(!executionRowsView)executionRowsView=mountExecutionPreview($('execution-items'));
-  executionRowsView({preview:result,keeper:executionKeeper,page:executionPage});
+  executionRowsView({preview:result,keeper:result.directTrash?.keeper?.path||'',page:executionPage});
   syncExecutionControls();
 }
 function changeExecutionPage(change){
   if(!executionPreview||executionSubmitting||saving||operating)return;
   executionPage+=change;renderExecutionPreview();$('execution-items').scrollTop=0;
 }
-async function previewOperation(mode,bundle=false,photoBundle=false,quick=false,explicitIds=null,keeper=''){
+async function previewOperation(mode,bundle=false,photoBundle=false,quick=false,explicitIds=null,keeper=null){
   if(executionSubmitting||executionChecking||operating||saving||!quick&&!(explicitIds?explicitIds.length:selected.size))return;
+  // 单项或整组预览与主清单独立。只在当前请求成功后，才把范围绑定到对应的确认令牌。
+  const directTrash=mode==='trash'&&explicitIds?{ids:[...explicitIds],keeper}:null;
   const revision=++executionCheckRevision,began=Date.now();
-  executionChecking=true;executionCheckMode=mode;executionPreview=null;executionConfirmed=false;executionPage=0;executionKeeper='';
+  executionChecking=true;executionCheckMode=mode;executionPreview=null;executionConfirmed=false;executionPage=0;
   saving=true;error();$('notice').textContent='正在检查文件和目标位置…';
   $('execution-title').textContent='正在核对文件和目标位置';
   $('execution-summary').textContent=quick?'正在核对本次整理范围…':`${explicitIds?.length||selected.size} 个文件 · 正在核对`;
@@ -312,19 +314,26 @@ async function previewOperation(mode,bundle=false,photoBundle=false,quick=false,
     syncExecutionControls();
   };
   try{
-    render();renderExecutionPreview();waiting();
+    render('controls-only');renderExecutionPreview();waiting();
     if(typeof setInterval==='function')executionCheckTimer=setInterval(waiting,1000);
     if(!$('execution').open)$('execution').showModal();
     if(revision!==executionCheckRevision||!executionChecking)return {cancelled:true};
     const abandoned=Symbol('cancelled-preview');
     const cancelled=new Promise(resolve=>{executionCheckCancel=()=>resolve(abandoned);});
-    const result=await Promise.race([api(quick?'api/operations/quick-preview':'api/operations/preview',quick?{destination:quick.destination.trim(),all_batches:quick.all_batches}:{mode,bundle,photo_bundle:photoBundle,ids:explicitIds||[...selected],destination:$('destination').value.trim()}),cancelled]);
+    const payload=quick?{destination:quick.destination.trim(),all_batches:quick.all_batches}:{
+      mode,bundle,photo_bundle:photoBundle,ids:directTrash?.ids||explicitIds||[...selected],
+      destination:$('destination').value.trim(),
+    };
+    const route=quick?'api/operations/quick-preview':'api/operations/preview';
+    const result=await Promise.race([api(route,payload),cancelled]);
     if(result===abandoned||revision!==executionCheckRevision||!executionChecking)return {cancelled:true};
-    executionChecking=false;clearExecutionWait();executionPreview=result;
+    executionChecking=false;
+    clearExecutionWait();
+    executionPreview={...result,directTrash};
     $('execution-help').textContent=mode==='trash'?'只将清单中的文件移到系统废纸篓 / 回收站，可恢复。其他文件保持原位置；若中途失败，停止后续项，请查看操作记录。':'只复制清单中的文件并保留原件；若中途失败，保留已成功项并停止后续项，请查看操作记录。';
     $('execution-title').textContent=quick?'确认省心整理（复制并保留原件）':photoBundle?'确认照片和配套文件整组复制':bundle?'确认影片和附件整组复制':mode==='copy'?'确认复制到分类目录':'确认移到废纸篓 / 回收站';
     $('execution-summary').textContent=`${executionPreview.items.length} 个文件 · ${fileSize(executionPreview.bytes)} · ${mode==='copy'?'复制后保留原件，目标副本使用 SHA-256 校验':'移到系统废纸篓 / 回收站，可通过文件管理器恢复'}`;
-    executionKeeper=keeper;executionPage=0;executionConfirmed=false;renderExecutionPreview();
+    executionPage=0;executionConfirmed=false;renderExecutionPreview();
     if(quick&&typeof updateQuickIssues==='function')updateQuickIssues(executionPreview);
     $('notice').textContent='检查完成，请核对整份清单；可翻页查看全部确认项。';
   }catch(err){
@@ -332,7 +341,7 @@ async function previewOperation(mode,bundle=false,photoBundle=false,quick=false,
     executionPreview=null;$('execution').close();error(err.message);$('notice').textContent='检查未完成，勾选已保留；处理原因后可重新预览。';
     return {error:err.message};
   }finally{
-    if(revision===executionCheckRevision){executionChecking=false;clearExecutionWait();saving=false;render();syncExecutionControls();}
+    if(revision===executionCheckRevision){executionChecking=false;clearExecutionWait();saving=false;render('controls-only');syncExecutionControls();}
   }
 }
 $('copy-files').onclick=()=>previewOperation('copy');
@@ -344,7 +353,7 @@ function cancelPreview(){
   executionCheckRevision++;executionChecking=false;clearExecutionWait();
   cancelCheck?.();
   executionPreview=null;executionConfirmed=false;executionPage=0;
-  if(checking){saving=false;render();}
+  if(checking){saving=false;render('controls-only');}
   $('notice').textContent='已取消预览，未执行文件操作。';syncExecutionControls();
   if(mode)notifyReview('media-review-cancelled',{mode});
 }
@@ -360,11 +369,22 @@ document.addEventListener('keydown',event=>{
 let submittedOperationId='';
 async function submitExecution(){
   if(!executionPreview?.token||!executionConfirmed||executionSubmitting||operating||saving)return;
-  executionSubmitting=true;saving=true;operating=true;monitorRevision++;clearTimeout(operationTimer);render();
+  const {token,directTrash}=executionPreview;
+  executionSubmitting=true;saving=true;operating=true;monitorRevision++;clearTimeout(operationTimer);render('controls-only');
   syncExecutionControls();
   try{
-    const started=await api('api/operations/start',{token:executionPreview.token});submittedOperationId=started.id;
-    selected.clear();if(browse.risk==='selected')browse.risk='';$('notice').textContent='操作已开始，请保持本机服务运行，完成后重新扫描。';
+    const started=await api('api/operations/start',{token});
+    if(typeof started?.id!=='string'||!/^[a-f0-9]{24}$/.test(started.id))throw Error('未收到有效的操作编号');
+    submittedOperationId=started.id;
+    if(directTrash){
+      for(const id of directTrash.ids)selected.delete(id);
+      // 保留项不发送给回收站，也不让它留在主清单的下一批待清理选择中。
+      if(directTrash.keeper)selected.delete(directTrash.keeper.id);
+    }else{
+      selected.clear();
+    }
+    if(!selected.size&&browse.risk==='selected')browse.risk='';
+    $('notice').textContent='操作已开始，请保持本机服务运行，完成后重新扫描。';
   }catch(err){
     error('启动请求未确认：'+err.message+'。正在读取操作记录，请勿重复执行。');
   }finally{
