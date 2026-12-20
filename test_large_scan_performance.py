@@ -1,6 +1,7 @@
 """Large-scan behaviour using only temporary generated files and subprocess doubles."""
 import hashlib
 from pathlib import Path
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -160,12 +161,18 @@ class LargeScanPerformanceTests(unittest.TestCase):
             source.write_bytes(b'generated video')
             metadata = mock.Mock(stderr=b'Duration: 00:00:03.00,\n  Stream #0:0: Video: h264, yuv420p, 16x12\n', returncode=1)
             frame = mock.Mock(stdout=b'\x89PNG\r\n\x1a\n' + b'generated', returncode=0)
+            # Windows 3.9 首次定位 FFmpeg 时，platform.machine() 可能也会启动进程。
+            # 只替换截帧模块持有的引用，不能让系统版本查询消耗两次视频响应。
+            run = mock.Mock(side_effect=[metadata, frame])
             with mock.patch.object(portable_video_cover, 'hidden_process_options', return_value={'creationflags': 0x08000000}), \
-                 mock.patch.object(portable_video_cover.subprocess, 'run', side_effect=[metadata, frame]) as run, \
+                 mock.patch.object(portable_video_cover, 'subprocess', run=run,
+                                   TimeoutExpired=subprocess.TimeoutExpired), \
                  mock.patch.object(portable_video_cover, 'dark_frame', return_value=False):
                 result = portable_video_cover.probe(str(source), str(output))
             self.assertEqual(result['thumbnail'], str(output))
             self.assertEqual(run.call_count, 2)
+            self.assertNotIn('-frames:v', run.call_args_list[0].args[0])
+            self.assertIn('-frames:v', run.call_args_list[1].args[0])
             self.assertTrue(all(call.kwargs['creationflags'] == 0x08000000 for call in run.call_args_list))
             self.assertEqual(source.read_bytes(), b'generated video')
 
