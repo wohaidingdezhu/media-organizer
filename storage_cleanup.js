@@ -33,16 +33,16 @@ async function refreshBasket(){
   basketLoading=true;updateBasketControls();renderStorage();
   try{acceptBasket(await api('api/basket'));}
   catch(err){basketReady=false;basketError='候选篮读取失败，候选记录已保留：'+err.message;}
-  finally{basketLoading=false;render();}
+  finally{basketLoading=false;render('activity');}
 }
 async function mutateBasket(action,ids){
   if(saving||operating||basketLoading||!basketReady)return;
-  saving=true;basketAction=action;basketError='';error();render();
+  saving=true;basketAction=action;basketError='';error();render('controls-only');
   try{
     acceptBasket(await api('api/basket',{action,ids}));
     $('notice').textContent=action==='add'?'候选已保存，可继续搜索其他文件；原媒体未变化。':action==='remove'?'已移出候选篮；原媒体未变化。':'候选篮已清空；原媒体未变化。';
   }catch(err){basketError=err.message;error('候选篮未更新：'+err.message);}
-  finally{saving=false;basketAction='';render();}
+  finally{saving=false;basketAction='';render('activity');}
 }
 function resetListFilters(){wallUsers.reset();folderBrowser.reset();for(const id of filters)browse[id]='';browse['view-mode']='list';page=0;selected.clear();}
 function showBasket(selectAll){

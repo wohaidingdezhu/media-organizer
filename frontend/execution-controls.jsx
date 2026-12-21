@@ -6,7 +6,8 @@ export function ExecutionControls({state, actions}) {
   const locked = state.busy || state.submitting || state.checking;
   const feedback = state.submitting ? '正在提交文件操作，请稍候…'
     : state.checking ? state.waiting
-      : state.hasPreview && state.busy ? '文件操作状态正在更新，当前清单暂不能提交。可以取消并稍后重新预览。' : '';
+      : state.scopeChanged ? '勾选范围或文件处理记录已变化，请取消并重新预览。'
+        : state.hasPreview && state.busy ? '文件操作状态正在更新，当前清单暂不能提交。可以取消并稍后重新预览。' : '';
   return <>
     <div className="pager">
       <button id="execution-previous" type="button" disabled={locked || state.page === 0} onClick={actions.previous}>上一页确认清单</button>

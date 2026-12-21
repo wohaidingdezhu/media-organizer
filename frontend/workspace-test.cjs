@@ -1141,7 +1141,75 @@ async function verifyTargetEditor() {
   } finally { dom.window.close(); }
 }
 
+async function verifyActivityFilters() {
+  const source=items.map((item,index)=>({...item,kind:index%2?'视频':'照片'}));
+  const {dom,calls,errors,previewRequests}=fixture(organize,'organize.html',[],source);
+  const run=code=>dom.window.eval(code),node=id=>get(dom.window.document,id);
+  const filter=risk=>change(dom.window,node('risk'),risk);
+  try {
+    await until(()=>node('rows').querySelector('input')?.disabled===false,'activity controls ready');
+    const fetch=dom.window.fetch;
+    const handled={copy:[],trash:[]};
+    const poll=()=>run('refreshOperations()');
+    let offline=false;
+    dom.window.fetch=async (path,options)=>{
+      if(path!=='api/operations')return fetch(path,options);
+      if(offline)throw Error('模拟断线');
+      return {ok:true,json:async()=>({jobs:[],record_count:0,warnings:[],handled})};
+    };
+    filter('remaining');
+    run('workspaceMediaActions.select(visible[0],true);workspaceMediaActions.select(visible[101],true)');
+    node('next').click();node('next').click();
+    node('trash-files').click();
+    previewRequests[0].resolve();
+    await until(()=>!node('execution-confirm').disabled,'first cleanup scope ready');
+    node('execution-confirm').click();
+    assert(!node('execution-start').disabled);
+    dom.window.dispatchEvent(new dom.window.Event('focus'));
+    assert(node('execution-start').disabled);
+    await until(()=>!node('execution-start').disabled,'unchanged preview remains confirmed after refresh');
+    handled.copy=[source[0].path];
+    dom.window.dispatchEvent(new dom.window.Event('focus'));
+    assert(node('execution-start').disabled,'refocus must lock the old confirmation during refresh');
+    await until(()=>node('execution-error').textContent.includes('已变化'),'refocus invalidates a changed preview');
+    assert.equal(run('visible.length'),200);
+    assert.equal(run('page'),2);
+    assert.deepEqual(Array.from(run('selected')),[source[101].id],'newly hidden photo must not stay in the next cleanup');
+    assert(node('execution-start').disabled && !node('execution-confirm').checked,'old scope still confirmed');
+    assert(node('execution-error').textContent.includes('重新预览'));
+    node('execution-start').click();
+    assert(!calls.some(call=>call.path==='api/operations/start'));
+    node('execution-cancel').click();
+    node('trash-files').click();
+    assert.deepEqual(calls.filter(call=>call.path==='api/operations/preview').at(-1).payload.ids,[source[101].id]);
+    node('execution-cancel').click();
+    filter('copied');
+    assert.equal(run('visible[0].id'),source[0].id);
+    handled.copy=[source[1].path];
+    await poll();
+    assert.equal(run('visible[0].id'),source[1].id,'same count, different path');
+    filter('trashed');
+    handled.trash=[source[2].path];
+    await poll();
+    assert.equal(run('visible[0].id'),source[2].id);
+    filter('remaining');
+    assert.equal(run('visible.length'),199);
+    run('workspaceMediaActions.select(visible[0],true);workspaceMediaActions.select(visible[1],true)');
+    filter('selected');
+    offline=true;
+    await poll();
+    assert(node('trash-files').disabled && run('selected.size')===2);
+    offline=false;
+    handled.trash=[source[0].path];
+    await poll();
+    assert.deepEqual(Array.from(run('visible'),item=>item.id),[source[3].id]);
+    assert(!node('trash-files').disabled);
+    assert.deepEqual(errors,[]);
+  } finally { dom.window.close(); }
+}
+
 async function verifyWorkspaceSelectionScale() {
+  await verifyActivityFilters();
   const {dom,calls,errors} = fixture(organize, 'organize.html');
   const node = id => get(dom.window.document,id);
   try {
@@ -1183,6 +1251,38 @@ async function verifyWorkspaceSelectionScale() {
     await waiting;
     assert.equal(reads,0,'opening and cancelling a preview must not refilter 50,000 report rows');
     assert.equal(dom.window.eval('selected.size'),105);
+    // 复制大文件时，每秒只有字节进度变化。切回窗口还会同时刷新操作和候选篮。
+    const transfer={path:large[0].path,target:'generated-copy/0',bytes:100*1024**3,
+      status:'processing',phase:'copying',processed_bytes:0};
+    const job={id:'b'.repeat(24),mode:'copy',status:'running',total:1,items:[transfer]};
+    const history={jobs:[job],record_count:1,warnings:[],handled:{copy:[],trash:[]}};
+    dom.window.fetch=async (path,options)=>path==='api/operations'
+      ? {ok:true,json:async()=>history}:fetchForScale(path,options);
+    const poll=()=>dom.window.eval('refreshOperations()');
+    for(let tick=1;tick<=3;tick++){
+      transfer.processed_bytes=tick*1024**3;
+      await poll();
+    }
+    await until(()=>node('operations').textContent.includes('3.00 GB'),'live transfer progress');
+    await until(()=>node('rows').querySelector('input').disabled,'active job locks picks');
+    const progressReads=reads;
+    history.jobs=[];
+    history.handled.copy=[large[0].path];
+    await dom.window.eval('Promise.all([refreshOperations(),refreshBasket()])');
+    assert.deepEqual([progressReads,reads],[0,0],'progress and refocus traversed report rows');
+    assert.equal(dom.window.eval('selected.size'),105);
+    await until(()=>!node('rows').querySelector('input').disabled,'progress releases picks');
+    assert(node('rows').textContent.includes('已有复制成功记录'));
+    await dom.window.eval("mutateBasket('add',[...selected])");
+    assert.equal(reads,0,'adding to the basket traversed report rows');
+    change(dom.window,node('risk'),'remaining');
+    assert.equal(dom.window.eval('visible.length'),49999);
+    reads=0;
+    await poll();
+    assert.equal(reads,0,'unchanged operation filters traversed report rows');
+    change(dom.window,node('risk'),'');
+    dom.window.eval('selected=new Set(generated.slice(0,105).map(item=>item.id));updateSelection()');
+    dom.window.fetch=fetchForScale;
     dom.window.eval('visible=generated;page=0;renderWorkspacePage()');
     reads=0;
     node('next').click();

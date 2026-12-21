@@ -81,6 +81,12 @@ python -m unittest test_photo_bundle_audit test_movie_bundle_audit test_library_
 
 运行 `python -m unittest test_preview_wait` 检查取消、迟到响应与连续提交。对照 [页面回归](frontend/workspace-test.cjs) 的 `verifyCancelledDuplicateReview`，核对 104 项跨页选择在取消 200 个副本的预览后是否仍留在第三页。
 
+### 大清单的进度刷新
+
+从 [操作记录](management.js) 的 `refreshOperations` 和 [候选篮](storage_cleanup.js) 的 `refreshBasket` 进入 [整理页](organization.html) 的 `render('activity')`。清单和筛选条件保持不变时，`activityKeepsRows` 只核对当前筛选依赖的成功路径，路径数相同也要比较成员。复用列表仍会更新当前页的按钮与文件标记。勾选和候选篮视图按 ID 索引重新取行。
+
+运行 `python -m unittest test_library_server.ReportServerTests.test_react_workspaces_keep_duplicate_and_cleanup_workflows`。对照 `verifyWorkspaceSelectionScale` 的行读取计数和 `verifyActivityFilters` 的跨窗口预览失效测试。前者衡量页面重复遍历，不能用于推算磁盘传输速度。
+
 ## 每次功能改动的验证
 
 1. 确认同一功能在两平台的入口、正常流程、取消和失败处理；需要原生接口时一并实现两平台适配。

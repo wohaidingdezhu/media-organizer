@@ -195,11 +195,14 @@ setup(scope, tag=>new Element(tag), node=>nodes.set(node.id,node));
     def test_confirmed_start_exits_empty_selection_filter_but_other_filters_and_failed_start_stay(self):
         self.node(self.ui_fixture() + r"""
 vm.createContext(scope);const source=fs.readFileSync(process.argv[1],'utf8');
-Object.assign(scope,{browse:{},executionPreview:{token:'generated'},executionConfirmed:true,executionSubmitting:false,syncExecutionControls(){},monitorRevision:0,operationTimer:null,clearTimeout(){},error(){},refreshOperations(){},render(){}});vm.runInContext(source.slice(source.indexOf('async function submitExecution('),source.indexOf('function activeOperation')),scope);
+Object.assign(scope,{browse:{},executionConfirmed:true,executionSubmitting:false,confirmationRefresh:null,syncExecutionControls(){},
+  monitorRevision:0,operationTimer:null,clearTimeout(){},error(){},refreshOperations(){},render(){}});
+vm.runInContext(source.slice(source.indexOf('function previewScopeChanged('),source.indexOf('function syncExecutionControls(')),scope);
+vm.runInContext(source.slice(source.indexOf('async function submitExecution('),source.indexOf('function activeOperation')),scope);
 (async()=>{
   for(const mode of ['selected','copied','failed','missing']){
     const uncertain=mode==='failed'||mode==='missing';
-    scope.executionPreview={token:'generated'};
+    scope.executionPreview={token:'generated',selectionIds:['jpg','raw']};
     scope.operating=false;scope.selected=new Set(['jpg','raw']);scope.executionConfirmed=true;
     scope.browse.risk=uncertain?'selected':mode;
     scope.api=async()=>{

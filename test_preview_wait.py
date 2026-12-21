@@ -26,6 +26,35 @@ vm.runInContext(fs.readFileSync(root+'/duplicate_review.js','utf8'),scope);
 class PreviewWaitTests(unittest.TestCase):
     node = test_direct_cleanup.DirectCleanupTests.node
 
+    def test_same_count_selection_change_during_preview_requires_a_new_token(self):
+        self.node(SETUP + r'''
+(async()=>{
+const checking=scope.previewOperation('trash');
+scope.selected.delete(picks[0]);scope.selected.add(a.id);
+pending[0].resolve(reply());await checking;
+assert(!$('execution-confirm').checked&&$('execution-confirm').disabled);
+assert($('execution-error').textContent.includes('重新预览'));
+scope.selected=new Set(picks);scope.syncExecutionControls();
+assert(!scope.executionPreview.token&&$('execution-start').disabled);
+assert.equal(pending.length,1);
+})().catch(error=>{console.error(error);process.exitCode=1;});
+''')
+
+    def test_group_confirmation_ignores_unrelated_picks_but_locks_after_keeper_is_trashed(self):
+        self.node(SETUP + DUPLICATE_SETUP + r'''
+(async()=>{
+const checking=duplicateActions.preview(a,[b]);
+pending[0].resolve({mode:'trash',token:'group',items:[b],bytes:12});await checking;
+$('execution-confirm').checked=true;$('execution-confirm').onchange();
+scope.selected.clear();scope.syncExecutionControls();
+assert(!$('execution-start').disabled);
+scope.handledTrash.add(a.path);scope.syncExecutionControls();
+assert(!$('execution-confirm').checked&&$('execution-start').disabled);
+assert($('execution-error').textContent.includes('重新预览'));
+assert.equal(pending.length,1);
+})().catch(error=>{console.error(error);process.exitCode=1;});
+''')
+
     def test_cancel_settles_the_caller_before_the_readonly_request_returns(self):
         self.node(SETUP + r'''
 (async()=>{

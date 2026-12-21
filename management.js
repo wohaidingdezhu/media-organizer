@@ -265,25 +265,39 @@ $('choose-destination').onclick=async()=>{
   finally{saving=false;button.textContent=label;render();}
 };
 let executionPage=0, executionRowsView, executionControlsView;
-let executionConfirmed=false,executionSubmitting=false;
+let executionConfirmed=false,executionSubmitting=false,confirmationRefresh=null;
 // Cancelling abandons only this check; its response must not affect a later dialog.
 let executionChecking=false,executionCheckRevision=0,executionCheckTimer=null,executionCheckCancel=null,executionCheckMode='',executionWaiting='';
 function clearExecutionWait(){
   if(executionCheckTimer!==null&&typeof clearInterval==='function')clearInterval(executionCheckTimer);
   executionCheckTimer=null;executionCheckCancel=null;executionWaiting='';
 }
+function previewScopeChanged(result){
+  // 主清单预览核对请求时的完整勾选。单项和重复组预览只看各自的处理记录。
+  const ids=result.selectionIds;
+  if(ids)return ids.length!==selected.size||ids.some(id=>!selected.has(id));
+  if(!result.directTrash)return false;
+  const keeper=result.directTrash.keeper;
+  return (keeper&&handledTrash.has(keeper.path))||result.items.some(item=>handledTrash.has(item.path));
+}
 function syncExecutionControls(){
   if(!executionControlsView)executionControlsView=mountExecutionControls($('execution-controls'),{
     previous:()=>changeExecutionPage(-1),next:()=>changeExecutionPage(1),
     confirm:checked=>{
-      if(executionSubmitting||executionChecking||saving||operating||!executionPreview?.token)return;
+      if(executionSubmitting||executionChecking||confirmationRefresh||saving||operating||!executionPreview?.token)return;
       executionConfirmed=checked;syncExecutionControls();
     },
     cancel:()=>cancelExecution(),submit:()=>submitExecution(),
   });
   const result=executionPreview,pages=Math.max(1,Math.ceil(((result?.items?.length||0)+(result?.skipped?.length||0))/100));
-  executionControlsView({busy:saving||operating,submitting:executionSubmitting,checking:executionChecking,waiting:executionWaiting,confirmed:executionConfirmed,
-    hasPreview:!!result,available:!!result?.token,page:executionPage,pages,
+  if(!executionSubmitting&&result?.token&&previewScopeChanged(result)){
+    // 旧清单即使稍后重新匹配，也必须由用户重新发起预览。
+    result.token=null;
+    result.scopeChanged=true;
+    executionConfirmed=false;
+  }
+  executionControlsView({busy:saving||operating||!!confirmationRefresh,submitting:executionSubmitting,checking:executionChecking,waiting:executionWaiting,confirmed:executionConfirmed,
+    hasPreview:!!result,available:!!result?.token,scopeChanged:!!result?.scopeChanged,page:executionPage,pages,
     pageLabel:executionChecking?'正在核对确认清单…':`确认清单第 ${executionPage+1}/${pages} 页 · 共 ${result?.items?.length||0} 项${result?.mode==='trash'?'待清理':'复制'}、${result?.skipped?.length||0} 项未加入`});
 }
 function renderExecutionPreview(){
@@ -329,7 +343,8 @@ async function previewOperation(mode,bundle=false,photoBundle=false,quick=false,
     if(result===abandoned||revision!==executionCheckRevision||!executionChecking)return {cancelled:true};
     executionChecking=false;
     clearExecutionWait();
-    executionPreview={...result,directTrash};
+    const selectionIds=quick||explicitIds?null:payload.ids;
+    executionPreview={...result,directTrash,selectionIds};
     $('execution-help').textContent=mode==='trash'?'只将清单中的文件移到系统废纸篓 / 回收站，可恢复。其他文件保持原位置；若中途失败，停止后续项，请查看操作记录。':'只复制清单中的文件并保留原件；若中途失败，保留已成功项并停止后续项，请查看操作记录。';
     $('execution-title').textContent=quick?'确认省心整理（复制并保留原件）':photoBundle?'确认照片和配套文件整组复制':bundle?'确认影片和附件整组复制':mode==='copy'?'确认复制到分类目录':'确认移到废纸篓 / 回收站';
     $('execution-summary').textContent=`${executionPreview.items.length} 个文件 · ${fileSize(executionPreview.bytes)} · ${mode==='copy'?'复制后保留原件，目标副本使用 SHA-256 校验':'移到系统废纸篓 / 回收站，可通过文件管理器恢复'}`;
@@ -368,7 +383,8 @@ document.addEventListener('keydown',event=>{
 },true);
 let submittedOperationId='';
 async function submitExecution(){
-  if(!executionPreview?.token||!executionConfirmed||executionSubmitting||operating||saving)return;
+  if(!executionPreview?.token||!executionConfirmed||executionSubmitting||confirmationRefresh||operating||saving)return;
+  if(previewScopeChanged(executionPreview)){syncExecutionControls();return;}
   const {token,directTrash}=executionPreview;
   executionSubmitting=true;saving=true;operating=true;monitorRevision++;clearTimeout(operationTimer);render('controls-only');
   syncExecutionControls();
@@ -516,7 +532,7 @@ async function refreshOperations(){
       if(typeof refreshOrganizedResults==='function')refreshOrganizedResults();
       $('notice').textContent=result.jobs[0].status==='complete'?'操作完成，请重新扫描更新文件清单。':result.jobs[0].status==='cancelled'?'已安全停止，已成功项保留。请查看未处理文件清单，重新选择后预览。':'操作已停止，请查看逐项结果；成功项保留，未确认项先在 文件管理器 核对。';
     }else if(wasRetrying){$('notice').textContent='已恢复连接，没有正在执行的文件操作。';}
-    render();
+    render('activity');
     const submitted=result.jobs.find(job=>job.id===submittedOperationId);
     if(submitted&&!activeOperation(submitted)){
       submittedOperationId='';
@@ -526,13 +542,21 @@ async function refreshOperations(){
     if(revision!==monitorRevision)return;
     operating=true;monitorFailures++;
     error('进度连接失败，操作状态暂未确认。已锁定执行和计划修改，将自动重连：'+err.message);
-    $('notice').textContent='请保持服务运行；也可点击“读取操作记录”重试。';render();
+    $('notice').textContent='请保持服务运行；也可点击“读取操作记录”重试。';render('activity');
     operationTimer=setTimeout(refreshOperations,Math.min(10000,1000*2**Math.min(monitorFailures,4)));
   }
 }
 $('refresh-operations').onclick=refreshOperations;
-// Keep idle windows in sync with batches started elsewhere.
-window.addEventListener('focus',()=>{if(!executionPreview&&!saving){refreshOperations();refreshBasket();}});
+// 切回窗口时，其他窗口可能已处理本次勾选。核对完成前允许取消，但不能提交旧清单。
+window.addEventListener('focus',async()=>{
+  if(confirmationRefresh||(saving&&!executionChecking))return;
+  const refresh=Promise.all([refreshOperations(),refreshBasket()]);
+  if(!executionPreview&&!executionChecking)return refresh;
+  confirmationRefresh=refresh;
+  syncExecutionControls();
+  try{await refresh;}
+  finally{confirmationRefresh=null;syncExecutionControls();}
+});
 window.addEventListener('pagehide',()=>{monitorRevision++;clearTimeout(operationTimer);});
 
 // Source-scoped preferences, report-only exceptions and successful-copy browser.
