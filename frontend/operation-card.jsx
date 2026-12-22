@@ -7,7 +7,8 @@ import {OperationRows} from './operation-progress.jsx';
 export function OperationRecovery({state, actions}) {
   const result = state.recovery;
   return <div role="status" hidden={!state.canReview}>
-    {state.recovering && <p>正在核对未处理文件，请稍候…</p>}
+    {state.recovering && <p>正在核对未处理文件，请稍候… <button type="button" onClick={actions.cancelReview}>取消等待</button></p>}
+    {result?.cancelled && <p>已取消等待，保留原勾选。可重新核对。</p>}
     {result?.error && <p className="warning">{result.error}</p>}
     {result?.advice && <>
       <p>{result.message}</p>

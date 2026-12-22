@@ -956,23 +956,23 @@ class FileOperations:
             uncertain.update(item["path"] for item in entry["items"] if item["status"] in {"processing", "unknown", "failed"})
             if entry.get("error") or entry["status"] == "interrupted":
                 uncertain.update(item["path"] for item in entry.get("planned_items", []))
-        current = {item["path"]: item for item in self.plan().snapshot()["items"]}
+        current = self.plan().review_ids_for_paths(item["path"] for item in job["planned_items"])
         results = {item["path"]: item["status"] for item in job["items"]}
         identifiers, skipped = [], []
         for item in job["planned_items"]:
             path, reason = item["path"], None
-            record = current.get(path)
+            media_key = current.get(path)
             if path in uncertain:
                 reason = "曾失败或结果未确认，请先人工核对"
             elif path in completed:
                 reason = "已有成功处理记录，跳过以避免重复操作"
             elif results.get(path) not in {None, "cancelled"}:
                 reason = "此项不能作为未处理文件继续核对"
-            elif record is None or record["id"] not in self.media.records:
+            elif media_key is None or media_key not in self.media.records:
                 reason = "不在当前可操作媒体清单，请重新扫描"
             if reason:
                 skipped.append({"path": path, "reason": reason})
             else:
-                identifiers.append(record["id"])
+                identifiers.append(media_key)
         return {"ids": identifiers, "skipped": skipped, "mode": job["mode"],
                 "message": "只勾选未开始或已安全取消的文件；请核对当前分类计划并重新预览，文件状态会在预览时检查。"}

@@ -250,7 +250,14 @@ function optionsFor(values,label){
   const limited=[...values].filter(Boolean).sort().slice(0,1000);
   return [['',label],...limited.map(value=>[value,value])];
 }
-async function api(route,body){const response=await fetch(route,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});const result=await response.json();if(!response.ok)throw new Error(result.error||'请求失败');return result;}
+async function api(route,body,signal){
+  const options=body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{};
+  if(signal)options.signal=signal;
+  const response=await fetch(route,options);
+  const result=await response.json();
+  if(!response.ok)throw new Error(result.error||'请求失败');
+  return result;
+}
 async function checkDisks(){try{const result=await api('api/roots');$('disk-status').replaceChildren();for(const root of result.roots)$('disk-status').append(make('p','',`${root.status==='available'?'来源可访问':'来源不可访问（磁盘未连接、文件夹移走或权限问题）'}：${root.path}`));}catch(err){$('disk-status').textContent=err.message;}}
 $('check-disks').onclick=checkDisks;
 async function loadExtras(){const results=await Promise.allSettled([api('api/photos'),api('api/changes')]);if(results[0].status==='fulfilled'){const items=results[0].value.items;photos=new Map(items.map(item=>[item.id,item]));choices.month=optionsFor(new Set(items.map(item=>item.month)),'全部照片年月');render();renderOrganizedResults();if($('picture-viewer').open)renderPictureViewer(true);}else error('照片清单读取失败：'+results[0].reason.message);if(results[1].status==='fulfilled'){const result=results[1].value;const labels={added:'新增',changed:'发生变化',absent:'本次未扫描到'};$('changes-list').replaceChildren();$('changes-list').append(make('p','',result.message||`对比 ${result.previous_created_at}：新增 ${result.counts.added} · 变化 ${result.counts.changed} · 本次未扫描到 ${result.counts.absent}`));for(const item of result.items.slice(0,200))$('changes-list').append(make('p','path',labels[item.state]+'：'+item.path));if(result.items.length>200)$('changes-list').append(make('p','','仅展示前 200 项。'));}else $('changes-list').textContent='比较失败：'+results[1].reason.message;checkDisks();refreshOperations();refreshBasket();}
@@ -431,7 +438,7 @@ function renderOperationView(view){
   view.pages=pages;
   view.renderer.render({id:view.job.id,job:view.job,counts:view.counts,active:activeOperation(view.job),
     current:view.current,canReview:view.canReview,busy:operating||saving,stopping:!!view.stopping,
-    recovering:!!view.recovering,recovery:view.recovery,recoveryPage:view.recoveryPage,
+    recovering:!!view.recoveryRequest,recovery:view.recovery,recoveryPage:view.recoveryPage,
     rows:rows.slice(view.page*50,(view.page+1)*50).map(item=>({path:item.path,
       attention:operationItemState(view.job,item)==='attention',text:operationItemText(view.job,item)})),
     query:view.query,filter:view.filterStatus,page:view.page,pages,total:view.records.length,matching:rows.length});
@@ -453,6 +460,11 @@ function operationCard(job){
         finally{view.stopping=false;if(operationViews.get(view.job.id)===view)operationCard(view.job);}
       },
       review:()=>reviewRemaining(view.job.id),
+      cancelReview:()=>{
+        if(!view.recoveryRequest)return;
+        view.recovery={cancelled:true};
+        view.recoveryRequest.abort();
+      },
       previousRecovery:()=>{if(view.recoveryPage>0){view.recoveryPage--;renderOperationView(view);}},
       nextRecovery:()=>{if((view.recoveryPage+1)*50<(view.recovery?.advice?.skipped.length||0)){view.recoveryPage++;renderOperationView(view);}},
     });
@@ -467,12 +479,14 @@ function operationCard(job){
   const current=active?job.items.find(item=>item.status==='processing'):null;
   view.current=current?operationItemText(job,current):'';
   view.canReview=!job.bundle&&!job.quick&&['cancelled','stopped'].includes(job.status)&&!job.error&&!!job.planned_items&&!!(pending.length||counts.cancelled);
+  if(!view.canReview||operating)view.recoveryRequest?.abort();
   renderOperationView(view);return view.box;
 }
 function renderOperationCards(result){
   const log=$('operation-log');if(log&&((result.warnings||[]).length||result.jobs.some(activeOperation)))log.open=true;
   const parent=$('operations'),keys=new Set(result.jobs.map(job=>job.id));
   for(const [key,view] of operationViews)if(!keys.has(key)){
+    view.recoveryRequest?.abort();
     view.renderer.dispose();operationViews.delete(key);
   }
   const desired=[...(result.warnings||[]).map(warning=>make('p','warning',warning)),...result.jobs.map(operationCard)];
@@ -480,16 +494,47 @@ function renderOperationCards(result){
   for(const child of [...parent.children])if(!desired.includes(child))child.remove();
   desired.forEach((child,index)=>{if(parent.children[index]!==child)parent.insertBefore(child,parent.children[index]||null);});
 }
+function matchesRecovery(job,advice){
+  const planned=job.planned_items;
+  if(advice?.mode!==job.mode||!Array.isArray(advice.ids)||!Array.isArray(advice.skipped)||
+      !planned?.length||planned.length>200||planned.length!==job.total||
+      advice.ids.length+advice.skipped.length!==planned.length)return false;
+
+  // 待勾选与跳过两份清单必须恰好覆盖原批次。不能用缺项或重复项的响应替换跨页勾选。
+  const remaining=new Set(planned.map(item=>item.path));
+  for(const item of advice.skipped){
+    if(!remaining.delete(item?.path)||typeof item.reason!=='string'||!item.reason.trim())return false;
+  }
+  if(!advice.ids.length)return !remaining.size;
+  const ids=new Set(advice.ids);
+  if(!mediaAvailable||ids.size!==advice.ids.length)return false;
+  const rows=managementItemsFor(data.items,ids);
+  if(rows.length!==ids.size)return false;
+  const ineligible=new Set(job.items.filter(item=>item.status!=='cancelled').map(item=>item.path));
+  for(const item of rows){
+    if(!remaining.delete(item.path)||mediaIds[item.path]!==item.id||ineligible.has(item.path)||
+        handledTrash.has(item.path)||handledCopy.has(item.path))return false;
+  }
+  return !remaining.size;
+}
+function syncRecoveryCards(){
+  // 只刷新可以发起核对的按钮，复用明细与搜索结果。
+  for(const view of operationViews.values())if(view.canReview)renderOperationView(view);
+}
 async function reviewRemaining(id){
   const view=operationViews.get(id);
-  if(operating||saving||!data||!view||!view.canReview||view.recovering)return;
+  if(operating||saving||!data||!view||!view.canReview||view.recoveryRequest)return;
   let showSelection=false;
-  saving=true;view.recovering=true;view.recovery=null;view.recoveryPage=0;error();render();operationCard(view.job);
+  const request=new AbortController();
+  // 只取消这次只读核对。即使底层请求没有及时结束，也能释放界面并忽略迟到的结果。
+  const cancelled=new Promise(resolve=>request.signal.addEventListener('abort',()=>resolve(null),{once:true}));
+  saving=true;view.recoveryRequest=request;view.recovery=null;view.recoveryPage=0;
   try{
-    const advice=await api('api/operations/'+id+'/remaining');
-    if(operationViews.get(id)!==view||!view.canReview||operating)return;
-    if(advice?.mode!==view.job.mode||!Array.isArray(advice.ids)||!Array.isArray(advice.skipped))
-      throw Error('未处理项与批次记录不匹配，请重新核对。');
+    error();render('controls-only');syncRecoveryCards();
+    const advice=await Promise.race([api('api/operations/'+id+'/remaining',undefined,request.signal),cancelled]);
+    if(request.signal.aborted||operationViews.get(id)!==view||!view.canReview||operating)return;
+    if(!matchesRecovery(view.job,advice))
+      throw Error('未处理项与当前清单或批次记录不匹配，已保留原勾选。请刷新操作记录后重新核对。');
     const guidance=advice.mode==='trash'?'请核对原文件，再重新预览并确认移到废纸篓 / 回收站。':'请核对分类位置与目标文件夹，再重新预览确认。';
     const message=advice.ids.length
       ?`已勾选 ${advice.ids.length} 项，跳过 ${advice.skipped.length} 项。${guidance}`
@@ -502,8 +547,16 @@ async function reviewRemaining(id){
     showSelection=true;
     for(const filter of filters)browse[filter]='';
     browse.risk='selected';browse['view-mode']='list';page=0;
-  }catch(err){if(operationViews.get(id)===view){view.recovery={error:err.message};error(err.message);}}
-  finally{saving=false;view.recovering=false;render();if(operationViews.get(id)===view){operationCard(view.job);if(showSelection)$('selection').scrollIntoView({block:'start'});}}
+  }catch(err){
+    if(!request.signal.aborted&&operationViews.get(id)===view){
+      view.recovery={error:err.message};error(err.message);
+    }
+  }finally{
+    saving=false;view.recoveryRequest=null;
+    render(showSelection?'recovered':'controls-only');
+    syncRecoveryCards();
+    if(showSelection)$('selection').scrollIntoView({block:'start'});
+  }
 }
 async function stopOperation(id){
   try{

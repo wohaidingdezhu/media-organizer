@@ -124,6 +124,23 @@ class OperationTests(unittest.TestCase):
         other = self.recorded_job(2)
         self.assertEqual(self.ops.remaining(other['id'])['ids'], [])
 
+    def test_remaining_reads_only_requested_report_ids_and_still_checks_the_saved_plan(self):
+        job = self.recorded_job(mode='trash')
+        self.plan.set_states(self.ids, 'pending')
+        with mock.patch.object(self.plan, '_effective_items', side_effect=AssertionError('rebuilt all targets')), \
+             mock.patch.object(self.media, 'validate', side_effect=AssertionError('opened original')):
+            self.assertEqual(self.ops.remaining(job['id'])['ids'], self.ids)
+
+        self.plan.set_states(self.ids, 'include')
+        with mock.patch.object(self.plan, '_snapshot', side_effect=AssertionError('rebuilt folder totals')):
+            self.assertEqual(self.ops.remaining(job['id'])['ids'], self.ids)
+        saved = self.report / operations.STATE_FILE
+        invalid = json.loads(saved.read_text(encoding='utf-8'))
+        invalid['targets'] = {self.ids[1]: self.records[0]['suggested_path']}
+        saved.write_text(json.dumps(invalid), encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, '冲突'):
+            self.ops.remaining(job['id'])
+
     def test_remaining_refuses_broken_inventory_or_unreadable_history(self):
         job = self.recorded_job()
         broken = self.recorded_job(2, status='stopped')

@@ -16,6 +16,7 @@ import secrets
 import stat
 import threading
 import unicodedata
+from media_actions import media_id
 
 
 STATE_FILE = "organization-plan.json"
@@ -100,7 +101,7 @@ class OrganizationPlan:
             path = record.get("path")
             if not isinstance(path, str) or not path or "\x00" in path:
                 raise ValueError("扫描报告含无效原路径")
-            identifier = hashlib.sha256(path.encode("utf-8")).hexdigest()
+            identifier = media_id(path)
             if identifier in self._by_id:
                 raise ValueError("扫描报告含重复原路径")
             target = record.get("suggested_path", "")
@@ -394,6 +395,23 @@ class OrganizationPlan:
                 return self._snapshot(states, overrides, items)
             finally:
                 os.close(directory)
+
+    def review_ids_for_paths(self, paths):
+        """恢复勾选只需要批次内的路径映射，无需构造整份界面清单和目录统计。"""
+        with self._lock:
+            directory = self._open_directory()
+            try:
+                # 每次重读计划。已有纳入项时，_load 仍会核对全库目标冲突。
+                self._load(directory)
+            finally:
+                os.close(directory)
+            found = {}
+            for path in paths:
+                identifier = media_id(path)
+                item = self._by_id.get(identifier)
+                if item is not None and item["path"] == path:
+                    found[path] = identifier
+            return found
 
     def snapshot(self):
         with self._lock:

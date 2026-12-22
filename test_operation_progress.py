@@ -48,7 +48,12 @@ vm.runInContext(source.slice(source.indexOf('async function reviewRemaining('),s
   const filters=['search','kind','state','risk','folder','photo-month','source-folder','sort'];
   const skipped=record.planned_items.map(item=>({path:item.path,reason:'已有成功记录'}));
   let requests=0,resets=0,scrolls=0,finish;
-  Object.assign(scope,{data:{},selected:new Set(picks),page:3,filters,browse:{},render(){},error(){},
+  const rows=record.planned_items.map(({path},i)=>({path,id:['photo','video'][i]||'row-'+i}));
+  rows.push({path:'another-batch.mp4',id:'other'});
+  Object.assign(scope,{AbortController,data:{items:rows},selected:new Set(picks),page:3,filters,browse:{},render(){},error(){},
+    managementItemsFor:require(path.join(path.dirname(process.argv[1]),'management_browse.js')).managementItemsFor,
+    mediaAvailable:true,mediaIds:Object.fromEntries(rows.map(item=>[item.path,item.id])),
+    handledTrash:new Set(),handledCopy:new Set(),
     wallUsers:{reset(){resets++;}},folderBrowser:{reset(){resets++;}},
     api(route,body){
       check(route==='api/operations/'+record.id+'/remaining'&&body===undefined,'review must only query remaining files');
@@ -71,9 +76,27 @@ vm.runInContext(source.slice(source.indexOf('async function reviewRemaining('),s
   const mismatch=review();
   finish({mode:'copy',ids:['wrong'],skipped:[]});await mismatch;
   check(!scope.saving&&text(card).includes('不匹配')&&[...scope.selected].join()===picks.join(),'mismatched response changed selection');
+  const rejected=[
+    {ids:['other'],skipped:skipped.slice(1)},
+    {ids:['video','video'],skipped:skipped.slice(2)},
+    {ids:['photo'],skipped:skipped.slice(2)},
+    {ids:['photo'],skipped:skipped.slice(0,-1)},
+    {ids:['photo'],skipped:[null,...skipped.slice(2)]},
+  ];
+  for(const advice of rejected){
+    const previous=review();
+    finish({mode:'trash',...advice});await previous;
+    check([...scope.selected].join()===picks.join()&&!resets&&!scrolls,'invalid recovery replaced cross-page picks');
+    check(!scope.saving&&text(card).includes('不匹配'),'invalid response did not allow retry');
+  }
+  const late=review();
+  scope.handledCopy.add(rows[0].path);
+  finish({mode:'trash',ids:['photo'],skipped:skipped.slice(1)});await late;
+  check([...scope.selected].join()===picks.join()&&!resets,'another window finished a recovered file');
+  scope.handledCopy.clear();
   const retry=review();
   finish({mode:'trash',ids:['photo','video'],skipped:skipped.slice(2)});await retry;
-  check(requests===3&&[...scope.selected].join()==='photo,video','retry mixed old and new picks');
+  check(requests===4+rejected.length&&[...scope.selected].join()==='photo,video','retry mixed old and new picks');
   check(scope.page===0&&scope.browse['view-mode']==='list'&&scope.browse.risk==='selected'&&resets===2&&scrolls===1,'retry did not show selected files');
   check(text(card).includes('第 1/4 页')&&$('notice').textContent.includes('回收站'),'wrong recovery page or trash instructions');
 })().catch(err=>{console.error(err);process.exitCode=1;});

@@ -87,6 +87,12 @@ python -m unittest test_photo_bundle_audit test_movie_bundle_audit test_library_
 
 运行 `python -m unittest test_library_server.ReportServerTests.test_react_workspaces_keep_duplicate_and_cleanup_workflows`。对照 `verifyWorkspaceSelectionScale` 的行读取计数和 `verifyActivityFilters` 的跨窗口预览失效测试。前者衡量页面重复遍历，不能用于推算磁盘传输速度。
 
+### 停止后的只读核对
+
+从 [操作卡片](frontend/operation-card.jsx) 跟到 [reviewRemaining](management.js)。等待时可取消，返回时由 `matchesRecovery` 根据当前批次、媒体索引和处理记录检查每个文件。只有核对通过且存在未处理项时才替换勾选。取消等待与停止文件操作使用独立的入口。
+
+[remaining](file_operations.py) 检查历史记录后，使用 [review_ids_for_paths](organization_plan.py) 按路径取回本批次标识。每次仍重读计划并验证已纳入项的目标冲突，无需生成整份目录统计。运行 `python -m unittest test_operation_progress test_file_operations` 可检查跨页勾选保护、计划冲突及重试。
+
 ## 每次功能改动的验证
 
 1. 确认同一功能在两平台的入口、正常流程、取消和失败处理；需要原生接口时一并实现两平台适配。

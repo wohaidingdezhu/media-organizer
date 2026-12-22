@@ -56,7 +56,7 @@ function fixture(html, route, initialJobs = [], sourceItems = items, readSetting
         const reply = value => ({ok: true, json: async () => value});
         if (/^api\/operations\/[a-f0-9]+\/remaining$/.test(path)) {
           return new Promise((resolve, reject) => remainingRequests.push({
-            resolve:advice => resolve(reply(advice)), reject,
+            resolve:advice => resolve(reply(advice)), reject, signal:options?.signal,
           }));
         }
         switch (path) {
@@ -1244,6 +1244,14 @@ async function verifyWorkspaceSelectionScale() {
     await until(()=>!dom.window.eval('saving')&&node('review-message')?.textContent.includes('模拟超时'),'retryable state save');
     assert.equal(dom.window.eval('selected.size'),105);
     assert.equal(reads,0,'waiting and failed saves must not refilter 50,000 report rows');
+    const stopped={id:'f'.repeat(24),mode:'trash',status:'cancelled',total:200,
+      items:[],planned_items:large.slice(0,200).map(({path})=>({path,target:'回收站'}))};
+    dom.window.eval('renderOperationCards('+JSON.stringify({jobs:[stopped]})+')');
+    await dom.window.eval('reviewRemaining("'+stopped.id+'")');
+    assert(node('operations').textContent.includes('模拟超时'));
+    assert.equal(dom.window.eval('selected.size'),105);
+    assert.equal(reads,0,'failed recovery traversed report rows');
+    dom.window.eval('renderOperationCards({jobs:[]})');
     dom.window.fetch=fetchForScale;
     const waiting=dom.window.eval("previewOperation('trash')");
     assert(node('execution').open);
@@ -1787,8 +1795,8 @@ async function verifyBatchFolderPendingControls() {
 }
 
 async function verifyOperationRecovery() {
-  const planned = items.map(item => ({...item, target:item.path + '.copy'}));
-  const job = {id:'c'.repeat(24), mode:'copy', total:201, status:'cancelled', planned_items:planned,
+  const planned = items.slice(0,200).map(item => ({...item, target:item.path + '.copy'}));
+  const job = {id:'c'.repeat(24), mode:'copy', total:planned.length, status:'cancelled', planned_items:planned,
     items:[{...planned[0], status:'cancelled'}]};
   const ui = fixture(organize, 'organize.html', [job]);
   const {dom, calls, errors, remainingRequests} = ui, {document} = dom.window;
@@ -1819,39 +1827,41 @@ async function verifyOperationRecovery() {
     change(dom.window,owner,'unassigned');
     assert.equal(dom.window.eval('visible.length'),0,'old owner filter restricts recovery list');
     recover.click();
-    const skipped = Array.from({length:201}, (_, index) => ({path:'/generated/跳过-' + index + '.mp4', reason:'请核对磁盘状态'}));
-    const advice = {mode:job.mode, ids:items.slice(1,3).map(item => item.id), skipped, message:'已完成项保留。'};
+    const skipped = planned.map(({path}) => ({path,reason:'请核对磁盘状态'}));
+    const advice = {mode:job.mode, ids:items.slice(1,3).map(item => item.id),
+      skipped:[skipped[0],...skipped.slice(3)], message:'已完成项保留。'};
     remainingRequests[1].resolve(advice);
     await until(() => !recover.disabled, 'recovery result returns');
     assert.equal(selectedIds(), JSON.stringify(advice.ids));
     assert.equal(dom.window.eval('visible.length'),2,'recovered picks are visible across owner filters');
     const result = document.querySelector('#operations [role="status"]');
-    assert(result.textContent.includes('已勾选 2 项，跳过 201 项'));
+    assert(result.textContent.includes('已勾选 2 项，跳过 198 项'));
     assert.equal(result.querySelectorAll('p.path').length, 50, 'skip reasons render one page');
     const details = result.querySelector('details'); details.open = true;
-    for (let page = 1; page < 5; page++) button('下一页跳过原因').click();
-    assert(result.textContent.includes('/generated/跳过-200.mp4'));
-    assert.equal(result.querySelectorAll('p.path').length, 1);
+    for (let page = 1; page < 4; page++) button('下一页跳过原因').click();
+    assert(result.textContent.includes(planned[199].path));
+    assert.equal(result.querySelectorAll('p.path').length, 48);
     assert(button('下一页跳过原因').disabled);
     await refresh();
     assert.equal(result.querySelector('details'), details);
     assert(details.open, 'refresh retains expanded reasons');
-    assert(result.textContent.includes('第 5/5 页'));
+    assert(result.textContent.includes('第 4/4 页'));
 
     const before = selectedIds();
     change(dom.window,owner,'unassigned');
     recover.click();
-    remainingRequests[2].resolve({...advice, ids:[]});
+    remainingRequests[2].resolve({...advice, ids:[], skipped});
     await until(() => !recover.disabled, 'empty recovery result returns');
     assert.equal(selectedIds(), before, 'all skipped must keep existing picks');
     assert.equal(dom.window.eval('visible.length'),0,'all skipped must preserve owner filter');
     assert(result.textContent.includes('已保留当前勾选'));
-    assert(result.textContent.includes('第 1/5 页'));
+    assert(result.textContent.includes('第 1/4 页'));
     assert.equal(result.querySelectorAll('p.path').length,50);
 
     recover.click();
     await refresh([]);
-    remainingRequests[3].resolve({...advice, ids:[items[10].id]});
+    assert(!dom.window.eval('saving')&&remainingRequests[3].signal.aborted,'removed job must release the waiting screen');
+    remainingRequests[3].resolve({...advice, ids:[items[10].id], skipped:skipped.filter((_,i)=>i!==10)});
     await pause(20);
     assert.equal(selectedIds(), before, 'removed history response cannot replace selection');
     assert.equal(document.querySelectorAll('#operations .operation').length, 0);
@@ -1860,9 +1870,28 @@ async function verifyOperationRecovery() {
     recoveryButton().click();
     const other = {...job, id:'d'.repeat(24), status:'running'};
     await refresh([job, other]);
-    remainingRequests[4].resolve({...advice, ids:[items[11].id]});
+    assert(remainingRequests[4].signal.aborted,'new job invalidates a pending review');
+    remainingRequests[4].resolve({...advice, ids:[items[11].id], skipped:skipped.filter((_,i)=>i!==11)});
     await pause(20);
     assert.equal(selectedIds(), before, 'new active operation blocks stale recovery selection');
+    await refresh([job]);
+    const picks=items.slice(0,104).map(item=>item.id);
+    dom.window.eval('wallUsers.reset();selected=new Set(data.items.slice(0,104).map(item=>item.id));page=2;render()');
+    recoveryButton().click();
+    button('取消等待').click();
+    await until(()=>recoveryButton()?.disabled===false,'cancel unlocks before the server replies');
+    assert(remainingRequests[5].signal.aborted);
+    assert.equal(selectedIds(),JSON.stringify(picks));
+    assert.equal(dom.window.eval('page'),2);
+    assert(document.querySelector('#operations [role="status"]').textContent.includes('已取消等待'));
+    recoveryButton().click();
+    remainingRequests[5].resolve(advice);
+    await pause(20);
+    assert(dom.window.eval('saving'),'late reply must not release the retry lock');
+    assert.equal(selectedIds(),JSON.stringify(picks));
+    remainingRequests[6].resolve({mode:'copy',ids:planned.map(row=>row.id),skipped:[]});
+    await until(()=>recoveryButton()?.disabled===false,'200-file retry finished');
+    assert.equal(selectedIds(),JSON.stringify(planned.map(row=>row.id)));
     assert.equal(calls.filter(call => call.path === 'api/operations/start').length, 0);
     assert.deepEqual(errors, []);
   } finally {
