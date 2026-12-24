@@ -95,7 +95,8 @@ def canonical(name):
 
 
 def child_directory(parent, name, create=False):
-    matches = [entry for entry in os.listdir(parent) if canonical(entry) == canonical(name)]
+    key = canonical(name)
+    matches = [entry for entry in os.listdir(parent) if canonical(entry) == key]
     if matches and matches != [name]:
         raise ValueError("目标目录存在大小写或 Unicode 等价重名：" + name)
     if not matches and create:
@@ -103,23 +104,62 @@ def child_directory(parent, name, create=False):
     return os.open(name, FLAGS | os.O_DIRECTORY, dir_fd=parent)
 
 
-def check_target(destination, relative):
-    if _target_error(relative):
-        raise ValueError("分类路径无效")
+def _existing_targets(destination, parents, names):
     descriptor = open_directory(destination)
     try:
-        parts = relative.split("/")
-        for part in parts[:-1]:
+        for part in parents:
             try:
                 child = child_directory(descriptor, part)
             except FileNotFoundError:
-                return
+                return set()
             os.close(descriptor)
             descriptor = child
-        if any(canonical(entry) == canonical(parts[-1]) for entry in os.listdir(descriptor)):
-            raise ValueError("目标已存在，不会覆盖：" + relative)
+        # 只保留本次要写入的重名项，避免为整个大目录再建一份名称索引。
+        return {key for key in map(canonical, os.listdir(descriptor)) if key in names}
     finally:
         os.close(descriptor)
+
+
+def _target_errors(destination, relatives):
+    """每轮按原始目录路径分组，预览和确认之间不复用磁盘读取结果。"""
+    folders = {}
+    for relative in relatives:
+        if _target_error(relative):
+            raise ValueError("分类路径无效")
+        *parents, name = relative.split("/")
+        names = folders.setdefault(tuple(parents), {})
+        key = canonical(name)
+        if key in names:
+            raise ValueError("同批分类目标重名：" + relative)
+        names[key] = relative
+    for parents, names in folders.items():
+        try:
+            occupied = _existing_targets(destination, parents, names)
+        except (OSError, ValueError) as error:
+            for relative in names.values():
+                yield relative, error
+            continue
+        for key, relative in names.items():
+            if key in occupied:
+                yield relative, ValueError("目标已存在，不会覆盖：" + relative)
+
+
+def check_targets(destination, relatives):
+    for _, error in _target_errors(destination, relatives):
+        raise error
+
+
+def _quick_target_window(destination, units, start, capacity):
+    """只检查本轮还放得下的完整组。跳过冲突组后再补足，不提前检查后续批次。"""
+    targets = []
+    end = start
+    while end < len(units):
+        entries = units[end]['items']
+        if len(targets) + len(entries) > min(200, capacity):
+            break
+        targets.extend(entry['target'] for entry in entries)
+        end += 1
+    return end, {target: str(error) for target, error in _target_errors(destination, targets)}
 
 
 class OperationCancelled(ValueError):
@@ -153,7 +193,8 @@ def copy_one(media, identifier, destination, relative, expected, dest_identity=N
             child = child_directory(parent, part, create=True)
             os.close(parent)
             parent = child
-        if any(canonical(entry) == canonical(parts[-1]) for entry in os.listdir(parent)):
+        target_key = canonical(parts[-1])
+        if any(canonical(entry) == target_key for entry in os.listdir(parent)):
             raise ValueError("目标已存在，不会覆盖：" + relative)
         output = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=parent)
         temporary_created = True
@@ -560,14 +601,15 @@ class FileOperations:
             if mode == "copy":
                 if identifier not in companion_ids and (item["state"] != "include" or not item["selectable"]):
                     raise ValueError("复制前请先核对并纳入分类计划")
-                check_target(destination, target)
             items.append({"id": identifier, "path": record["path"], "bytes": info.st_size,
                           "target": str(Path(destination) / target) if mode == "copy" else "系统废纸篓 / 回收站",
                           "relative": target, "signature": file_signature(info),
                           "role": roles.get(record["path"], '影片' if bundle else '媒体')})
         total = sum(item["bytes"] for item in items)
-        if mode == "copy" and available < total:
-            raise ValueError("目标磁盘可用空间不足")
+        if mode == "copy":
+            check_targets(destination, (item["relative"] for item in items))
+            if available < total:
+                raise ValueError("目标磁盘可用空间不足")
         preview = {"token": secrets.token_urlsafe(24), "mode": mode, "items": items,
                    "bytes": total, "destination": destination, "dest_identity": dest_identity,
                    "available_bytes": available, "expires": time.monotonic() + 600}
@@ -597,15 +639,19 @@ class FileOperations:
         items, groups, skipped, remaining = [], [], list(proposal['skipped']), 0
         batches, batch = [], []
         limit = MAX_QUEUE if all_batches else 200
-        for unit in proposal['units']:
+        checked_until = 0
+        for index, unit in enumerate(proposal['units']):
             if remaining or len(items) + len(unit['items']) > limit:
                 remaining += len(unit['items'])
                 continue
+            if index >= checked_until:
+                checked_until, errors = _quick_target_window(destination, proposal['units'], index, limit - len(items))
             prepared = []
             try:
                 for entry in unit['items']:
                     record, info = media.validate(entry['id'])
-                    check_target(destination, entry['target'])
+                    if entry['target'] in errors:
+                        raise ValueError(errors[entry['target']])
                     prepared.append({'id': entry['id'], 'path': record['path'], 'bytes': info.st_size,
                                      'target': str(Path(destination) / entry['target']),
                                      'relative': entry['target'], 'signature': file_signature(info), 'role': entry['role']})
@@ -659,8 +705,7 @@ class FileOperations:
                 now = current.get(item['id'])
                 if not now or now['state'] != 'include' or not now['selectable'] or now['suggested_path'] != item['relative']:
                     raise ValueError('分类计划已变化，请重新预览')
-        for item in preview['items']:
-            check_target(preview['destination'], item['relative'])
+        check_targets(preview['destination'], (item['relative'] for item in preview['items']))
 
     def _save_job(self, job):
         body = json.dumps(job, ensure_ascii=False, allow_nan=False, indent=2).encode('utf-8')

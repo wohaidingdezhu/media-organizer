@@ -192,6 +192,63 @@ class OperationTests(unittest.TestCase):
             self.ops.preview('copy', self.ids[:1], str(self.destination))
         self.assertEqual(list(other.iterdir()), [])
 
+    def test_copy_preview_and_confirmation_list_each_shared_target_folder_once_per_check(self):
+        records = []
+        for number in range(200):
+            video = number % 2
+            path = self.source / f'样例-{number}.{"mp4" if video else "jpg"}'
+            path.write_bytes(bytes([number]))
+            info = path.stat()
+            records.append(dict(path=str(path), kind='视频' if video else '照片', bytes=1,
+                                mtime=info.st_mtime, source_signature=file_signature(info),
+                                suggested_path=f'2026/12/{path.name}'))
+        document = dict(self.document, files=records)
+        report = self.root / 'many-copies'
+        report.mkdir()
+        plan = OrganizationPlan(report, document)
+        ids = [media_id(record['path']) for record in records]
+        plan.set_states(ids, 'include')
+        ops = operations.FileOperations(report, MediaActions(document), lambda: plan)
+        folder = self.destination / '2026' / '12'
+        folder.mkdir(parents=True)
+        (folder / 'existing.jpg').write_bytes(b'keep')
+        with mock.patch.object(operations.os, 'listdir', wraps=operations.os.listdir) as listing:
+            preview = ops.preview('copy', ids, str(self.destination))
+            self.assertEqual([item['id'] for item in preview['items']], ids)
+            self.assertEqual(listing.call_count, 3)
+            listing.reset_mock()
+            ops._validate_copy_plan(ops.previews[preview['token']])
+            self.assertEqual(listing.call_count, 3)
+        # 预览后出现的大写同名文件即使排在最后，也必须阻止整批启动。
+        collision = folder / '样例-199.MP4'
+        collision.write_bytes(b'keep existing video')
+        with self.assertRaisesRegex(ValueError, '不会覆盖'):
+            ops.start(preview['token'])
+        self.assertEqual(collision.read_bytes(), b'keep existing video')
+        self.assertEqual(len(list(folder.iterdir())), 2)
+        self.assertFalse((report / 'operations').exists())
+
+    def test_copy_rechecks_unicode_target_after_lock_even_with_a_missing_sibling_folder(self):
+        self.plan.set_target(self.ids[0], 'missing/first.png')
+        self.plan.set_target(self.ids[1], 'album/café.png')
+        self.plan.set_states(self.ids, 'include')
+        album = self.destination / 'album'
+        album.mkdir()
+        preview = self.ops.preview('copy', self.ids, str(self.destination))
+        collision = album / 'cafe\u0301.png'
+        lock = self.ops._job_lock
+
+        def add_conflict_before_lock():
+            collision.write_bytes(b'keep existing photo')
+            return lock()
+
+        with mock.patch.object(self.ops, '_job_lock', side_effect=add_conflict_before_lock):
+            with self.assertRaisesRegex(ValueError, '不会覆盖'):
+                self.ops.start(preview['token'])
+        self.assertFalse((self.destination / 'missing').exists())
+        self.assertEqual(collision.read_bytes(), b'keep existing photo')
+        self.assertFalse(operations._BATCH_LOCK.locked())
+
     def test_copy_destination_checks_all_roots_without_walking_unrelated_media(self):
         class IndexedRecords(dict):
             def values(self):

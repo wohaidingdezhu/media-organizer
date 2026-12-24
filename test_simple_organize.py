@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 
 import test_photo_bundle as fixtures
 import library_server
+import portable_fs
 from file_operations import FileOperations
 from local_movie_metadata import parse_nfo
 from media_actions import MediaActions, media_id
@@ -187,6 +188,51 @@ class SimpleOrganizeTests(unittest.TestCase):
         self.assertEqual(target.read_bytes(), b'existing')
         Path(second['items'][0]['path']).write_bytes(b'changed')
         self.assertFalse(ops.quick_preview(str(self.destination))['items'])
+
+    def test_quick_preview_shares_one_folder_check_and_skips_only_conflicting_pairs(self):
+        for number in range(103):
+            for extension in ('jpg', 'xmp'):
+                self.file('20210506_%03d.' % number + extension)
+        _, _, _, ops = self.scan()
+        first = ops.quick_preview(str(self.destination))
+        self.assertEqual(len(first['items']), 200)
+        parent = Path(first['items'][0]['target']).parent
+        parent.mkdir(parents=True)
+        occupied = [Path(first['items'][i]['target']) for i in (1, 198)]
+        for path in occupied:
+            path.write_bytes(b'keep')
+        with mock.patch.object(portable_fs, 'listdir', wraps=portable_fs.listdir) as listing:
+            preview = ops.quick_preview(str(self.destination))
+        # 第一轮 100 组，跳过两组后补齐两组，不扫描剩余的所有目录。
+        depth = len(parent.relative_to(self.destination).parts)
+        self.assertLessEqual(listing.call_count, 2 * (depth + 1) + 1)
+        self.assertEqual(len(preview['items']), 200)
+        self.assertEqual(preview['remaining_count'], 2)
+        self.assertEqual(len(preview['skipped']), 4)
+        self.assertTrue(all('不会覆盖' in item['reason'] for item in preview['skipped']))
+        self.assertFalse({path.stem for path in occupied} & {Path(item['target']).stem for item in preview['items']})
+        self.assertTrue(all(path.read_bytes() == b'keep' for path in occupied))
+
+    def test_unreadable_target_skips_only_affected_groups_and_retry_reads_again(self):
+        _, _, _, ops = self.sample()
+        first = ops.quick_preview(str(self.destination))
+        movie = next(item for item in first['items'] if item['role'] == '字幕')
+        blocked = movie['relative'].split('/')[0]
+        original = portable_fs.open
+
+        def deny_movie_directory(name, *args, **kwargs):
+            if name == blocked and 'dir_fd' in kwargs:
+                raise PermissionError('模拟目录不可访问')
+            return original(name, *args, **kwargs)
+
+        with mock.patch.object(portable_fs, 'open', side_effect=deny_movie_directory):
+            preview = ops.quick_preview(str(self.destination))
+        self.assertEqual(len(preview['items']), 4)
+        self.assertTrue(all(item['relative'].startswith('照片/') for item in preview['items']))
+        self.assertTrue(any('模拟目录不可访问' in item['reason'] for item in preview['skipped']))
+        retry = ops.quick_preview(str(self.destination))
+        self.assertEqual(retry['items'], first['items'])
+        self.assertFalse(list(self.destination.iterdir()))
 
     def test_two_batches_keep_photo_pair_whole_and_skip_success_without_recopy(self):
         for number in range(101):
