@@ -329,6 +329,81 @@ class OperationTests(unittest.TestCase):
             self.assertEqual(job['status'], 'stopped')
             self.assertTrue(Path(self.records[0]['path']).is_file())
 
+    def test_trash_preview_limits_work_to_selected_groups_and_checks_every_keeper(self):
+        class IndexedRecords(dict):
+            def items(self):
+                raise AssertionError("preview scanned the whole media library")
+
+        selected, kept, records, groups = [], [], [], []
+        for number in range(201):
+            paths = []
+            video = number % 2
+            for side in range(2):
+                path = self.source / f'pair-{number}-{side}.{"mp4" if video else "jpg"}'
+                path.write_bytes(f'generated-{number}'.encode())
+                info = path.stat()
+                records.append({'path': str(path), 'kind': '视频' if video else '照片',
+                                'bytes': info.st_size, 'mtime': info.st_mtime,
+                                'source_signature': file_signature(info), 'suggested_path': path.name})
+                paths.append(str(path))
+            groups.append({'paths': paths})
+            if number:
+                selected.append(media_id(paths[1]))
+                kept.append(media_id(paths[0]))
+        document = dict(self.document, files=records, duplicates=groups)
+        report = self.root / 'preview-many'
+        report.mkdir()
+        media, plan = MediaActions(document), OrganizationPlan(report, document)
+        media.records = IndexedRecords(media.records)
+        ops = operations.FileOperations(report, media, lambda: plan)
+        plan.set_target(selected[-1], 'edited/last.jpg')
+        with mock.patch.object(operations, 'trash_helper'), \
+             mock.patch.object(plan, '_effective_items', side_effect=AssertionError('rebuilt all targets')), \
+             mock.patch.object(media, 'validate', wraps=media.validate) as validate:
+            preview = ops.preview('trash', selected)
+            self.assertEqual([item['id'] for item in preview['items']], selected)
+            self.assertEqual(preview['items'][-1]['relative'], 'edited/last.jpg')
+            self.assertCountEqual([call.args[0] for call in validate.call_args_list], selected + kept)
+            with self.assertRaisesRegex(ValueError, '至少保留'):
+                ops.preview('trash', [selected[-1], kept[-1]])
+            Path(media.records[kept[-1]]['path']).unlink()
+            with self.assertRaisesRegex(ValueError, '保留文件'):
+                ops.preview('trash', selected)
+
+    def test_trash_preview_rejects_browse_only_keeper_and_accepts_another_valid_copy(self):
+        first = self.records[0]
+        path = self.source / 'retained.png'
+        path.write_bytes(Path(first['path']).read_bytes())
+        info = path.stat()
+        third = dict(first, path=str(path), mtime=info.st_mtime, source_signature=file_signature(info),
+                     suggested_path=path.name)
+        files = [first, dict(first, path=str(self.source / 'archived.png'), browse_only=True), third]
+        with mock.patch.object(operations, 'trash_helper'):
+            for count in (2, 3):
+                document = dict(self.document, files=files[:count],
+                                duplicates=[{'paths': [entry['path'] for entry in files[:count]]}])
+                report = self.root / f'keeper-{count}'
+                report.mkdir()
+                plan = OrganizationPlan(report, document)
+                ops = operations.FileOperations(report, MediaActions(document), lambda: plan)
+                if count == 2:
+                    with self.assertRaisesRegex(ValueError, '保留文件'):
+                        ops.preview('trash', self.ids[:1])
+                else:
+                    preview = ops.preview('trash', self.ids[:1])
+                    self.assertEqual([item['id'] for item in preview['items']], self.ids[:1])
+
+    def test_trash_preview_rechecks_included_conflicts_without_folder_stats(self):
+        with mock.patch.object(operations, 'trash_helper'), \
+             mock.patch.object(self.plan, '_snapshot', side_effect=AssertionError('rebuilt folder totals')):
+            self.ops.preview('trash', self.ids[:1])
+            saved = self.report / operations.STATE_FILE
+            invalid = json.loads(saved.read_text(encoding='utf-8'))
+            invalid['targets'] = {self.ids[1]: self.records[0]['suggested_path']}
+            saved.write_text(json.dumps(invalid), encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, '冲突'):
+                self.ops.preview('trash', self.ids[:1])
+
     def test_batch_checks_only_current_duplicate_group(self):
         records, groups, selected = [], [], []
         for number in range(104):
@@ -357,7 +432,7 @@ class OperationTests(unittest.TestCase):
         with mock.patch.object(operations, 'trash_helper', return_value=Path('/synthetic/trash')), \
              mock.patch.object(operations, 'trash_one', return_value={'trashed_path': 'generated'}) as trash, \
              mock.patch.object(media, 'validate', wraps=media.validate) as validate, \
-             mock.patch.object(plan, 'snapshot', wraps=plan.snapshot) as read_plan:
+             mock.patch.object(plan, 'trash_items', wraps=plan.trash_items) as read_plan:
             preview = ops.preview('trash', selected)
             identifier = ops.start(preview['token'])['id']
             # This performs over 200 durable journal writes for 104 files.

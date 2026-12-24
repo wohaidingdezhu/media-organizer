@@ -396,24 +396,30 @@ class FileOperations:
             _BATCH_LOCK.release()
 
     def _duplicate_index(self, ids, current):
-        selected_paths = {self.media.records[identifier]["path"] for identifier in ids if identifier in self.media.records}
+        selected = set(ids)
+        actionable = set()
         duplicate_sets = {}
-        for item in current.values():
+        for identifier, item in current.items():
+            # 仅可操作且路径匹配的成员能作为保留副本，仅供浏览的记录不能算在内。
+            record = self.media.records.get(identifier)
+            if record is not None and record["path"] == item["path"]:
+                actionable.add(identifier)
             if item.get("duplicate_group"):
-                duplicate_sets.setdefault(item["duplicate_group"], set()).add(item["path"])
-        ids_by_path = {record['path']: identifier for identifier, record in self.media.records.items()}
+                duplicate_sets.setdefault(item["duplicate_group"], set()).add(identifier)
+        if not selected <= actionable:
+            raise ValueError("文件不属于当前扫描的媒体清单，请重新扫描")
         by_selected = {}
         groups = []
-        for paths in duplicate_sets.values():
-            if not paths.intersection(selected_paths):
+        for members in duplicate_sets.values():
+            picked = members & selected
+            if not picked:
                 continue
-            if len(paths) > 1 and paths <= selected_paths:
+            if len(members) > 1 and members == picked:
                 raise ValueError("同一精确重复组请至少保留一个文件；不能整组一起清理")
-            kept = [ids_by_path[path] for path in sorted(paths - selected_paths) if path in ids_by_path]
+            kept = sorted((members - picked) & actionable, key=lambda key: current[key]["path"])
             groups.append(kept)
-            for path in paths.intersection(selected_paths):
-                if path in ids_by_path:
-                    by_selected[ids_by_path[path]] = kept
+            for identifier in picked:
+                by_selected[identifier] = kept
         return groups, by_selected
 
     def _check_kept_duplicates(self, ids, current=None, *, index=None, focus_id=None):
@@ -469,7 +475,7 @@ class FileOperations:
         # Plan edits through the application are blocked by the batch lock.
         # Detect external replacements and never cache an inconsistent read.
         before = self._plan_marker()
-        current = {record['id']: record for record in self.plan().snapshot()['items']}
+        current = self.plan().trash_items(ids)
         after = self._plan_marker()
         if before != after:
             raise ValueError('整理计划正在变化，请重新预览后再操作')
@@ -503,7 +509,10 @@ class FileOperations:
             raise ValueError("请选择 1–200 个文件并指定复制或废纸篓 / 回收站操作")
         if any(not isinstance(item, str) for item in ids) or len(set(ids)) != len(ids):
             raise ValueError("文件选择无效")
-        current = {item["id"]: item for item in self.plan().snapshot()["items"]}
+        if mode == "trash":
+            current = self.plan().trash_items(ids)
+        else:
+            current = {item["id"]: item for item in self.plan().snapshot()["items"]}
         selected_ids = list(ids)
         operation_media, targets, companion_ids, skipped = self.media, {}, set(), []
         bundles, roles = [], {}

@@ -86,6 +86,7 @@ class OrganizationPlan:
             raise ValueError("扫描报告缺少文件清单")
         self._items = []
         self._by_id = {}
+        self._duplicate_ids = {}
         duplicate_groups = {}
         duplicates = document.get("duplicates", [])
         if not isinstance(duplicates, list):
@@ -127,6 +128,9 @@ class OrganizationPlan:
                 raise ValueError("扫描报告含无效文件大小")
             self._items.append(item)
             self._by_id[identifier] = item
+            # 仅索引实际进入报告的精确重复成员，沿用清单中的最终组号。
+            if item["duplicate_group"]:
+                self._duplicate_ids.setdefault(item["duplicate_group"], []).append(identifier)
         identity = sorted((item["id"], item["suggested_path"]) for item in self._items)
         self._report_id = hashlib.sha256(json.dumps(identity, ensure_ascii=False).encode("utf-8")).hexdigest()
         with _LOCKS_GUARD:
@@ -396,22 +400,48 @@ class OrganizationPlan:
             finally:
                 os.close(directory)
 
-    def review_ids_for_paths(self, paths):
-        """恢复勾选只需要批次内的路径映射，无需构造整份界面清单和目录统计。"""
+    def _validated_overrides(self):
+        # 每次重读计划。已有纳入项时，_load 仍会核对全库目标冲突。
         with self._lock:
             directory = self._open_directory()
             try:
-                # 每次重读计划。已有纳入项时，_load 仍会核对全库目标冲突。
-                self._load(directory)
+                _, overrides = self._load(directory)
+                return overrides
             finally:
                 os.close(directory)
-            found = {}
-            for path in paths:
-                identifier = media_id(path)
-                item = self._by_id.get(identifier)
-                if item is not None and item["path"] == path:
-                    found[path] = identifier
-            return found
+
+    def trash_items(self, ids):
+        """清理只读取选中项及同组的所有保留候选，文件身份仍须实时核验。"""
+        overrides = self._validated_overrides()
+        # 先按勾选顺序放入选中项，多组同时失效时，优先提示第一组。
+        wanted = dict.fromkeys(ids)
+        groups = set()
+        for identifier in wanted:
+            item = self._by_id.get(identifier)
+            if item is None:
+                raise ValueError("文件不属于整理清单")
+            if item["duplicate_group"]:
+                groups.add(item["duplicate_group"])
+        for group in groups:
+            for identifier in self._duplicate_ids[group]:
+                wanted[identifier] = None
+        result = {}
+        for identifier in wanted:
+            item = self._by_id[identifier]
+            result[identifier] = {"path": item["path"], "duplicate_group": item["duplicate_group"],
+                                  "suggested_path": overrides.get(identifier, item["suggested_path"])}
+        return result
+
+    def review_ids_for_paths(self, paths):
+        """恢复勾选只需要批次内的路径映射，无需构造整份界面清单和目录统计。"""
+        self._validated_overrides()
+        found = {}
+        for path in paths:
+            identifier = media_id(path)
+            item = self._by_id.get(identifier)
+            if item is not None and item["path"] == path:
+                found[path] = identifier
+        return found
 
     def snapshot(self):
         with self._lock:
