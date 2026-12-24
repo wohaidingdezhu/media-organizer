@@ -491,14 +491,22 @@ class FileOperations:
             available = os.free_bytes(descriptor)
         finally:
             os.close(descriptor)
-        for record in self.media.records.values():
-            if path == Path(record["path"]).parent or path in Path(record["path"]).parents:
-                raise ValueError("目标文件夹不能包含原媒体；请选择独立分类目录")
-        # Also prevent placing the result inside a scanned tree.
-        for root in getattr(self.media, "roots", []):
+        roots = getattr(self.media, "roots", [])
+        for root in roots:
             if path == root or root in path.parents:
                 raise ValueError("目标文件夹不能位于扫描来源中")
+        # MediaActions 只收录来源树内的原件。独立目录无需逐条解析媒体路径。
+        # 若目标是来源的上级，仍须区分空来源与含原件的来源。
+        if not roots or any(path in root.parents for root in roots):
+            for record in self.media.records.values():
+                if path in Path(record["path"]).parents:
+                    raise ValueError("目标文件夹不能包含原媒体；请选择独立分类目录")
         return dest_identity, available
+
+    def _copy_items(self, ids, bundle):
+        # 影片版本、照片配对和附件可能引用本次勾选之外的清单项。
+        snapshot = self.plan().copy_snapshot(None if bundle else ids)
+        return {item["id"]: item for item in snapshot["items"]}
 
     def preview(self, mode, ids, destination=None, bundle=False, photo_bundle=False):
         if type(bundle) is not bool or type(photo_bundle) is not bool or bundle and photo_bundle or (bundle or photo_bundle) and mode != 'copy':
@@ -512,7 +520,7 @@ class FileOperations:
         if mode == "trash":
             current = self.plan().trash_items(ids)
         else:
-            current = {item["id"]: item for item in self.plan().snapshot()["items"]}
+            current = self._copy_items(ids, bundle)
         selected_ids = list(ids)
         operation_media, targets, companion_ids, skipped = self.media, {}, set(), []
         bundles, roles = [], {}
@@ -577,14 +585,13 @@ class FileOperations:
     def quick_preview(self, destination, all_batches=False):
         """Prepare whole groups without changing manual review decisions."""
         from movie_bundle import BundleActions, SIDECARS
-        from simple_organize import propose_simple_copy
         document = self.document() if callable(self.document) else self.document
         if not isinstance(document, dict):
             raise ValueError('省心整理需要完整扫描报告')
         if type(all_batches) is not bool:
             raise ValueError('自动分批选项无效')
         from copy_queue import MAX_QUEUE
-        proposal = self._simple_proposal(document, self.plan().snapshot())
+        proposal = self._simple_proposal(document, self.plan().copy_snapshot())
         identity, available = self._copy_destination(destination)
         media = BundleActions(self.media, document, SIDECARS | {'xmp', 'aae'}, '媒体附件')
         items, groups, skipped, remaining = [], [], list(proposal['skipped']), 0
@@ -630,15 +637,14 @@ class FileOperations:
         return {key: value for key, value in preview.items() if not key.startswith('_') and key not in {'expires', 'dest_identity'}}
 
     def _validate_copy_plan(self, preview):
-        snapshot = self.plan().snapshot()
-        current = {item['id']: item for item in snapshot['items']}
         if preview.get('quick'):
-            from simple_organize import propose_simple_copy
+            snapshot = self.plan().copy_snapshot()
             document = self.document() if callable(self.document) else self.document
             if self._simple_proposal(document, snapshot)['digest'] != preview['_quick_digest']:
                 raise ValueError('分类依据、核对状态或操作记录已变化，请重新预览')
         elif preview.get('bundle'):
             from movie_bundle import bundle_selection
+            current = self._copy_items(preview['selected_ids'], bundle=True)
             document = self.document() if callable(self.document) else self.document
             if preview.get('bundle_kind') == 'photo':
                 from photo_bundle import photo_bundle_selection
@@ -648,9 +654,10 @@ class FileOperations:
             if targets != {item['id']: item['relative'] for item in preview['items']} or skipped != preview['skipped']:
                 raise ValueError('媒体配对、分组、附件或分类计划已变化，请重新预览')
         else:
+            current = self._copy_items(preview['selected_ids'], bundle=False)
             for item in preview['items']:
-                now = current[item['id']]
-                if now['state'] != 'include' or not now['selectable'] or now['suggested_path'] != item['relative']:
+                now = current.get(item['id'])
+                if not now or now['state'] != 'include' or not now['selectable'] or now['suggested_path'] != item['relative']:
                     raise ValueError('分类计划已变化，请重新预览')
         for item in preview['items']:
             check_target(preview['destination'], item['relative'])

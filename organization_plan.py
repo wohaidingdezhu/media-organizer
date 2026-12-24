@@ -443,6 +443,22 @@ class OrganizationPlan:
                 found[path] = identifier
         return found
 
+    def copy_snapshot(self, ids=None):
+        """复制核对需要最新状态和版本，无需构造界面的目录统计。"""
+        with self._lock:
+            directory = self._open_directory()
+            try:
+                # 先核对全库冲突，未选中的文件也可能占用目标名。
+                states, overrides, items = self._load_review(directory)
+            finally:
+                os.close(directory)
+        if ids is not None:
+            selected = set(ids)
+            items = [item for item in items if item["id"] in selected]
+        for item in items:
+            item["state"] = states.get(item["id"], "pending")
+        return {"items": items, "revision": self._revision(states, overrides)}
+
     def snapshot(self):
         with self._lock:
             directory = self._open_directory()

@@ -192,6 +192,58 @@ class OperationTests(unittest.TestCase):
             self.ops.preview('copy', self.ids[:1], str(self.destination))
         self.assertEqual(list(other.iterdir()), [])
 
+    def test_copy_destination_checks_all_roots_without_walking_unrelated_media(self):
+        class IndexedRecords(dict):
+            def values(self):
+                raise AssertionError('walked every media path for a disjoint destination')
+
+        sibling = self.root / 'source-backup'
+        sibling.mkdir()
+        nested = self.source / 'output'
+        nested.mkdir()
+        second = self.destination / 'second'
+        second.mkdir()
+        video = second / 'video.mp4'
+        video.write_bytes(b'generated')
+        extra = dict(path=str(video), kind='视频', bytes=video.stat().st_size, mtime=video.stat().st_mtime)
+        document = dict(self.document, roots=[str(self.source), str(second)], files=self.records + [extra])
+        media = MediaActions(document)
+        ops = operations.FileOperations(self.report, media, lambda: self.plan)
+        with mock.patch.object(media, 'records', IndexedRecords(media.records)):
+            preview = ops.preview('copy', self.ids, str(sibling))
+            self.assertEqual([item['id'] for item in preview['items']], self.ids)
+        # 即使这批只选第一个来源，也不能把副本放进另一来源或含有原件的上级目录。
+        for destination in (self.source, nested, second, self.destination, self.root):
+            with self.subTest(destination=destination), self.assertRaisesRegex(ValueError, '原媒体|扫描来源'):
+                ops.preview('copy', self.ids, str(destination))
+        self.assertFalse(list(sibling.iterdir()))
+
+    def test_copy_rejects_conflict_with_unselected_item_after_preview(self):
+        preview = self.ops.preview('copy', self.ids[:1], str(self.destination))
+        saved = self.report / operations.STATE_FILE
+        changed = json.loads(saved.read_text(encoding='utf-8'))
+        changed['states'][self.ids[1]] = 'hold'
+        changed['targets'] = {self.ids[1]: self.records[0]['suggested_path'].upper()}
+        saved.write_text(json.dumps(changed), encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, '冲突'):
+            self.ops.start(preview['token'])
+        self.assertFalse(list(self.destination.iterdir()))
+        self.assertFalse((self.report / 'operations').exists())
+
+    def test_copy_rechecks_plan_without_folder_statistics_or_stale_selection(self):
+        plan_for_edit = OrganizationPlan(self.report, self.document)
+        with mock.patch.object(self.plan, '_snapshot', side_effect=AssertionError('rebuilt folder totals')):
+            preview = self.ops.preview('copy', self.ids[:1], str(self.destination))
+            plan_for_edit.set_states(self.ids[:1], 'hold')
+            with self.assertRaisesRegex(ValueError, '分类计划已变化'):
+                self.ops.start(preview['token'])
+            self.assertFalse(list(self.destination.iterdir()))
+            plan_for_edit.set_states(self.ids[:1], 'include')
+            new_preview = self.ops.preview('copy', self.ids[:1], str(self.destination))
+            result = self.finished(self.ops.start(new_preview['token'])['id'])
+            self.assertEqual(result['status'], 'complete')
+            self.assertEqual(result['items'][0]['sha256'], self.records[0]['sha256'])
+
     def test_unsafe_destination_pending_items_and_insufficient_space_are_rejected(self):
         for destination in (str(self.source), str(self.root), 'relative', str(self.source/'new')):
             with self.subTest(destination=destination), self.assertRaises((OSError, ValueError)):
