@@ -58,16 +58,17 @@ function DuplicateMember({item, kept, disabled, handled, mediaId, onKeep, format
 
 function DuplicateGroup({group, keeper, limit, disabled, media, actions, error, onKeep, onExpand, onPreview}) {
   const {formatSize, compare} = actions;
-  const active = group.items.filter(item => !media.handled.has(item.path));
+  // 展开和等待预览时复用本组结果。操作记录更新会替换 handled 集合。
+  const active = useMemo(() => group.items.filter(item => !media.handled.has(item.path)), [group.items, media.handled]);
   const kept = active.find(item => item.id === keeper);
   const expanded = group.items.length <= limit;
   const canPreview = !disabled && kept && active.length >= 2 && active.length <= 201
-    && expanded && media.available && active.every(item => media.ids[item.path] === item.id);
+    && expanded && media.available && active.every(item => item.id && media.ids[item.path] === item.id);
   let note = '请选择一份保留项，再预览其余副本。';
   if (!expanded) note = '请先展开完整分组核对。';
   else if (active.length < 2) note = '本组已处理后仅剩一份可选，请重新扫描更新分组。';
   else if (active.length > 201) note = '本组副本超过单批 200 项，请在主清单分批勾选，并至少保留一份。';
-  else if (kept) note = '预览只选本组其余副本，会清空其他勾选。保留选择在刷新后需要重新选择。';
+  else if (kept) note = '仅预览本组其余副本。取消或失败会保留主清单勾选，确认启动后只取消本组成员的勾选。';
   return <article className="duplicate-group">
     <h3>精确重复第 {group.number} 组 · {group.items.length} 个文件 · 每个 {formatSize(group.bytes_each)}</h3>
     <p className="muted">重复副本逻辑大小 {formatSize(group.redundant_logical_bytes)} · 操作前会重新检查文件状态。</p>

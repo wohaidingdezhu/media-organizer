@@ -95,7 +95,8 @@ def canonical(name):
 
 
 def child_directory(parent, name, create=False):
-    matches = [entry for entry in os.listdir(parent) if canonical(entry) == canonical(name)]
+    key = canonical(name)
+    matches = [entry for entry in os.listdir(parent) if canonical(entry) == key]
     if matches and matches != [name]:
         raise ValueError("目标目录存在大小写或 Unicode 等价重名：" + name)
     if not matches and create:
@@ -103,23 +104,62 @@ def child_directory(parent, name, create=False):
     return os.open(name, FLAGS | os.O_DIRECTORY, dir_fd=parent)
 
 
-def check_target(destination, relative):
-    if _target_error(relative):
-        raise ValueError("分类路径无效")
+def _existing_targets(destination, parents, names):
     descriptor = open_directory(destination)
     try:
-        parts = relative.split("/")
-        for part in parts[:-1]:
+        for part in parents:
             try:
                 child = child_directory(descriptor, part)
             except FileNotFoundError:
-                return
+                return set()
             os.close(descriptor)
             descriptor = child
-        if any(canonical(entry) == canonical(parts[-1]) for entry in os.listdir(descriptor)):
-            raise ValueError("目标已存在，不会覆盖：" + relative)
+        # 只保留本次要写入的重名项，避免为整个大目录再建一份名称索引。
+        return {key for key in map(canonical, os.listdir(descriptor)) if key in names}
     finally:
         os.close(descriptor)
+
+
+def _target_errors(destination, relatives):
+    """每轮按原始目录路径分组，预览和确认之间不复用磁盘读取结果。"""
+    folders = {}
+    for relative in relatives:
+        if _target_error(relative):
+            raise ValueError("分类路径无效")
+        *parents, name = relative.split("/")
+        names = folders.setdefault(tuple(parents), {})
+        key = canonical(name)
+        if key in names:
+            raise ValueError("同批分类目标重名：" + relative)
+        names[key] = relative
+    for parents, names in folders.items():
+        try:
+            occupied = _existing_targets(destination, parents, names)
+        except (OSError, ValueError) as error:
+            for relative in names.values():
+                yield relative, error
+            continue
+        for key, relative in names.items():
+            if key in occupied:
+                yield relative, ValueError("目标已存在，不会覆盖：" + relative)
+
+
+def check_targets(destination, relatives):
+    for _, error in _target_errors(destination, relatives):
+        raise error
+
+
+def _quick_target_window(destination, units, start, capacity):
+    """只检查本轮还放得下的完整组。跳过冲突组后再补足，不提前检查后续批次。"""
+    targets = []
+    end = start
+    while end < len(units):
+        entries = units[end]['items']
+        if len(targets) + len(entries) > min(200, capacity):
+            break
+        targets.extend(entry['target'] for entry in entries)
+        end += 1
+    return end, {target: str(error) for target, error in _target_errors(destination, targets)}
 
 
 class OperationCancelled(ValueError):
@@ -153,7 +193,8 @@ def copy_one(media, identifier, destination, relative, expected, dest_identity=N
             child = child_directory(parent, part, create=True)
             os.close(parent)
             parent = child
-        if any(canonical(entry) == canonical(parts[-1]) for entry in os.listdir(parent)):
+        target_key = canonical(parts[-1])
+        if any(canonical(entry) == target_key for entry in os.listdir(parent)):
             raise ValueError("目标已存在，不会覆盖：" + relative)
         output = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=parent)
         temporary_created = True
@@ -396,24 +437,30 @@ class FileOperations:
             _BATCH_LOCK.release()
 
     def _duplicate_index(self, ids, current):
-        selected_paths = {self.media.records[identifier]["path"] for identifier in ids if identifier in self.media.records}
+        selected = set(ids)
+        actionable = set()
         duplicate_sets = {}
-        for item in current.values():
+        for identifier, item in current.items():
+            # 仅可操作且路径匹配的成员能作为保留副本，仅供浏览的记录不能算在内。
+            record = self.media.records.get(identifier)
+            if record is not None and record["path"] == item["path"]:
+                actionable.add(identifier)
             if item.get("duplicate_group"):
-                duplicate_sets.setdefault(item["duplicate_group"], set()).add(item["path"])
-        ids_by_path = {record['path']: identifier for identifier, record in self.media.records.items()}
+                duplicate_sets.setdefault(item["duplicate_group"], set()).add(identifier)
+        if not selected <= actionable:
+            raise ValueError("文件不属于当前扫描的媒体清单，请重新扫描")
         by_selected = {}
         groups = []
-        for paths in duplicate_sets.values():
-            if not paths.intersection(selected_paths):
+        for members in duplicate_sets.values():
+            picked = members & selected
+            if not picked:
                 continue
-            if len(paths) > 1 and paths <= selected_paths:
+            if len(members) > 1 and members == picked:
                 raise ValueError("同一精确重复组请至少保留一个文件；不能整组一起清理")
-            kept = [ids_by_path[path] for path in sorted(paths - selected_paths) if path in ids_by_path]
+            kept = sorted((members - picked) & actionable, key=lambda key: current[key]["path"])
             groups.append(kept)
-            for path in paths.intersection(selected_paths):
-                if path in ids_by_path:
-                    by_selected[ids_by_path[path]] = kept
+            for identifier in picked:
+                by_selected[identifier] = kept
         return groups, by_selected
 
     def _check_kept_duplicates(self, ids, current=None, *, index=None, focus_id=None):
@@ -469,7 +516,7 @@ class FileOperations:
         # Plan edits through the application are blocked by the batch lock.
         # Detect external replacements and never cache an inconsistent read.
         before = self._plan_marker()
-        current = {record['id']: record for record in self.plan().snapshot()['items']}
+        current = self.plan().trash_items(ids)
         after = self._plan_marker()
         if before != after:
             raise ValueError('整理计划正在变化，请重新预览后再操作')
@@ -485,14 +532,22 @@ class FileOperations:
             available = os.free_bytes(descriptor)
         finally:
             os.close(descriptor)
-        for record in self.media.records.values():
-            if path == Path(record["path"]).parent or path in Path(record["path"]).parents:
-                raise ValueError("目标文件夹不能包含原媒体；请选择独立分类目录")
-        # Also prevent placing the result inside a scanned tree.
-        for root in getattr(self.media, "roots", []):
+        roots = getattr(self.media, "roots", [])
+        for root in roots:
             if path == root or root in path.parents:
                 raise ValueError("目标文件夹不能位于扫描来源中")
+        # MediaActions 只收录来源树内的原件。独立目录无需逐条解析媒体路径。
+        # 若目标是来源的上级，仍须区分空来源与含原件的来源。
+        if not roots or any(path in root.parents for root in roots):
+            for record in self.media.records.values():
+                if path in Path(record["path"]).parents:
+                    raise ValueError("目标文件夹不能包含原媒体；请选择独立分类目录")
         return dest_identity, available
+
+    def _copy_items(self, ids, bundle):
+        # 影片版本、照片配对和附件可能引用本次勾选之外的清单项。
+        snapshot = self.plan().copy_snapshot(None if bundle else ids)
+        return {item["id"]: item for item in snapshot["items"]}
 
     def preview(self, mode, ids, destination=None, bundle=False, photo_bundle=False):
         if type(bundle) is not bool or type(photo_bundle) is not bool or bundle and photo_bundle or (bundle or photo_bundle) and mode != 'copy':
@@ -503,7 +558,10 @@ class FileOperations:
             raise ValueError("请选择 1–200 个文件并指定复制或废纸篓 / 回收站操作")
         if any(not isinstance(item, str) for item in ids) or len(set(ids)) != len(ids):
             raise ValueError("文件选择无效")
-        current = {item["id"]: item for item in self.plan().snapshot()["items"]}
+        if mode == "trash":
+            current = self.plan().trash_items(ids)
+        else:
+            current = self._copy_items(ids, bundle)
         selected_ids = list(ids)
         operation_media, targets, companion_ids, skipped = self.media, {}, set(), []
         bundles, roles = [], {}
@@ -543,14 +601,15 @@ class FileOperations:
             if mode == "copy":
                 if identifier not in companion_ids and (item["state"] != "include" or not item["selectable"]):
                     raise ValueError("复制前请先核对并纳入分类计划")
-                check_target(destination, target)
             items.append({"id": identifier, "path": record["path"], "bytes": info.st_size,
                           "target": str(Path(destination) / target) if mode == "copy" else "系统废纸篓 / 回收站",
                           "relative": target, "signature": file_signature(info),
                           "role": roles.get(record["path"], '影片' if bundle else '媒体')})
         total = sum(item["bytes"] for item in items)
-        if mode == "copy" and available < total:
-            raise ValueError("目标磁盘可用空间不足")
+        if mode == "copy":
+            check_targets(destination, (item["relative"] for item in items))
+            if available < total:
+                raise ValueError("目标磁盘可用空间不足")
         preview = {"token": secrets.token_urlsafe(24), "mode": mode, "items": items,
                    "bytes": total, "destination": destination, "dest_identity": dest_identity,
                    "available_bytes": available, "expires": time.monotonic() + 600}
@@ -568,28 +627,31 @@ class FileOperations:
     def quick_preview(self, destination, all_batches=False):
         """Prepare whole groups without changing manual review decisions."""
         from movie_bundle import BundleActions, SIDECARS
-        from simple_organize import propose_simple_copy
         document = self.document() if callable(self.document) else self.document
         if not isinstance(document, dict):
             raise ValueError('省心整理需要完整扫描报告')
         if type(all_batches) is not bool:
             raise ValueError('自动分批选项无效')
         from copy_queue import MAX_QUEUE
-        proposal = self._simple_proposal(document, self.plan().snapshot())
+        proposal = self._simple_proposal(document, self.plan().copy_snapshot())
         identity, available = self._copy_destination(destination)
         media = BundleActions(self.media, document, SIDECARS | {'xmp', 'aae'}, '媒体附件')
         items, groups, skipped, remaining = [], [], list(proposal['skipped']), 0
         batches, batch = [], []
         limit = MAX_QUEUE if all_batches else 200
-        for unit in proposal['units']:
+        checked_until = 0
+        for index, unit in enumerate(proposal['units']):
             if remaining or len(items) + len(unit['items']) > limit:
                 remaining += len(unit['items'])
                 continue
+            if index >= checked_until:
+                checked_until, errors = _quick_target_window(destination, proposal['units'], index, limit - len(items))
             prepared = []
             try:
                 for entry in unit['items']:
                     record, info = media.validate(entry['id'])
-                    check_target(destination, entry['target'])
+                    if entry['target'] in errors:
+                        raise ValueError(errors[entry['target']])
                     prepared.append({'id': entry['id'], 'path': record['path'], 'bytes': info.st_size,
                                      'target': str(Path(destination) / entry['target']),
                                      'relative': entry['target'], 'signature': file_signature(info), 'role': entry['role']})
@@ -621,15 +683,14 @@ class FileOperations:
         return {key: value for key, value in preview.items() if not key.startswith('_') and key not in {'expires', 'dest_identity'}}
 
     def _validate_copy_plan(self, preview):
-        snapshot = self.plan().snapshot()
-        current = {item['id']: item for item in snapshot['items']}
         if preview.get('quick'):
-            from simple_organize import propose_simple_copy
+            snapshot = self.plan().copy_snapshot()
             document = self.document() if callable(self.document) else self.document
             if self._simple_proposal(document, snapshot)['digest'] != preview['_quick_digest']:
                 raise ValueError('分类依据、核对状态或操作记录已变化，请重新预览')
         elif preview.get('bundle'):
             from movie_bundle import bundle_selection
+            current = self._copy_items(preview['selected_ids'], bundle=True)
             document = self.document() if callable(self.document) else self.document
             if preview.get('bundle_kind') == 'photo':
                 from photo_bundle import photo_bundle_selection
@@ -639,12 +700,12 @@ class FileOperations:
             if targets != {item['id']: item['relative'] for item in preview['items']} or skipped != preview['skipped']:
                 raise ValueError('媒体配对、分组、附件或分类计划已变化，请重新预览')
         else:
+            current = self._copy_items(preview['selected_ids'], bundle=False)
             for item in preview['items']:
-                now = current[item['id']]
-                if now['state'] != 'include' or not now['selectable'] or now['suggested_path'] != item['relative']:
+                now = current.get(item['id'])
+                if not now or now['state'] != 'include' or not now['selectable'] or now['suggested_path'] != item['relative']:
                     raise ValueError('分类计划已变化，请重新预览')
-        for item in preview['items']:
-            check_target(preview['destination'], item['relative'])
+        check_targets(preview['destination'], (item['relative'] for item in preview['items']))
 
     def _save_job(self, job):
         body = json.dumps(job, ensure_ascii=False, allow_nan=False, indent=2).encode('utf-8')
@@ -956,23 +1017,23 @@ class FileOperations:
             uncertain.update(item["path"] for item in entry["items"] if item["status"] in {"processing", "unknown", "failed"})
             if entry.get("error") or entry["status"] == "interrupted":
                 uncertain.update(item["path"] for item in entry.get("planned_items", []))
-        current = {item["path"]: item for item in self.plan().snapshot()["items"]}
+        current = self.plan().review_ids_for_paths(item["path"] for item in job["planned_items"])
         results = {item["path"]: item["status"] for item in job["items"]}
         identifiers, skipped = [], []
         for item in job["planned_items"]:
             path, reason = item["path"], None
-            record = current.get(path)
+            media_key = current.get(path)
             if path in uncertain:
                 reason = "曾失败或结果未确认，请先人工核对"
             elif path in completed:
                 reason = "已有成功处理记录，跳过以避免重复操作"
             elif results.get(path) not in {None, "cancelled"}:
                 reason = "此项不能作为未处理文件继续核对"
-            elif record is None or record["id"] not in self.media.records:
+            elif media_key is None or media_key not in self.media.records:
                 reason = "不在当前可操作媒体清单，请重新扫描"
             if reason:
                 skipped.append({"path": path, "reason": reason})
             else:
-                identifiers.append(record["id"])
+                identifiers.append(media_key)
         return {"ids": identifiers, "skipped": skipped, "mode": job["mode"],
                 "message": "只勾选未开始或已安全取消的文件；请核对当前分类计划并重新预览，文件状态会在预览时检查。"}

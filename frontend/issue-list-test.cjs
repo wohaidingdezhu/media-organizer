@@ -3,7 +3,7 @@ const path = require('node:path');
 const {JSDOM} = require('jsdom');
 
 function createIssueListTest(onCsv) {
-  const dom = new JSDOM('<div id="quick-issue-panel"></div>', {runScripts: 'outside-only'});
+  const dom = new JSDOM('<div id="quick-settings"></div><div id="quick-issue-panel"></div>', {runScripts: 'outside-only'});
   const {window} = dom;
   window.Blob = Blob;
   window.URL.createObjectURL = blob => {
@@ -16,6 +16,7 @@ function createIssueListTest(onCsv) {
   return {
     find: id => window.document.getElementById(id),
     mount: window.mountIssueList,
+    mountSettings: window.mountQuickSettings,
     async click(element) {
       element.click();
       await Promise.resolve();

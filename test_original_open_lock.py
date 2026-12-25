@@ -7,7 +7,7 @@ import test_direct_cleanup
 SETUP = r'''
 const html=fs.readFileSync(root+'/organization.html','utf8');
 const start=html.includes('const mediaOpenPending')?html.indexOf('const mediaOpenPending'):html.indexOf('async function openMedia(');
-scope.page=0;scope.filters=['search'];scope.renderWorkspaceMedia=()=>{};scope.renderDuplicateGroups=()=>{};
+scope.page=0;scope.browse={search:''};scope.renderWorkspaceMedia=()=>{};scope.renderDuplicateGroups=()=>{};
 const pending=[];scope.fetch=(route,options)=>new Promise((resolve,reject)=>pending.push({route,body:JSON.parse(options.body),resolve,reject}));
 vm.runInContext(html.slice(start,html.indexOf('function updateSelection()',start)),scope);
 const reply=(n,message)=>pending[n].resolve({ok:true,json:async()=>({message})});

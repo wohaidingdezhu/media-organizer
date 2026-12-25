@@ -90,7 +90,7 @@ class PhotoBundleAuditTests(unittest.TestCase):
         for page in ('photos.html', 'organize.html'):
             headers, body = request(server, prefix + page)
             self.assertIn('200 OK', headers)
-            self.assertIn('配套文件核对'.encode(), body)
+            self.assertIn(b'mountBundleReview', body)
             self.assertIn(b'function openBundleReview', body)
 
     def test_report_only_windows_posix_and_unc_paths_keep_original_names_and_sizes(self):
@@ -113,20 +113,22 @@ class PhotoBundleAuditTests(unittest.TestCase):
     def ui_fixture(self):
         return r"""
 const fs=require('fs'),vm=require('vm');
-class Element{constructor(tag='div',text=''){this.tag=tag;this.textContent=text;this.children=[];this.events={};this.value='';this.open=false;}append(...items){this.children.push(...items);}replaceChildren(...items){this.children=items;}setAttribute(){}addEventListener(name,handler){this.events[name]=handler;}showModal(){this.open=true;}close(){this.open=false;if(this.events.close)this.events.close();}}
+class Element{constructor(tag='div',text=''){this.tagName=tag.toUpperCase();this.textContent=text;this.children=[];this.events={};this.value='';this.open=false;}append(...items){this.children.push(...items);}replaceChildren(...items){this.children=items;}setAttribute(){}addEventListener(name,handler){this.events[name]=handler;}showModal(){this.open=true;}close(){this.open=false;if(this.events.close)this.events.close();}}
 const nodes=new Map(),$=id=>{if(!nodes.has(id))nodes.set(id,new Element());return nodes.get(id);};
 const items=[{id:'jpg',name:'IMG.JPG',kind:'照片',path:'/generated/IMG.JPG',state:'include'},{id:'raw',name:'IMG.DNG',kind:'照片',path:'/generated/IMG.DNG',state:'pending'},{id:'mov',name:'IMG.MOV',kind:'视频',path:'/generated/IMG.MOV'}];
 const audit={photo_ids:['jpg','raw'],items:[{id:'jpg',path:items[0].path,label:'照片',bytes:12,plan:{state:'include',target:'用户/样例/照片/IMG.JPG'}},{id:'raw',path:items[1].path,label:'RAW',bytes:45,plan:{state:'pending',target:'照片/RAW/IMG.dng'}},{id:'mov',path:items[2].path,label:'配对视频候选',bytes:9,plan:{state:'hold',target:'视频/IMG.mov'}},{path:'/generated/IMG.xmp',label:'XMP',bytes:3,plan:null}],counts:{'照片':1,'RAW':1,'配对视频候选':1,'XMP':1,'AAE':0},skipped:[{path:'/generated/IMG.jpeg',reason:'同名照片有多项候选'}],message:'同名视频仅为候选，不能证明是 Live Photo。',identity_missing:1};
 let apiCalls=[],planReads=0;
-const scope={$,make:(tag,cls,text)=>new Element(tag,text||''),data:{items},selected:new Set(['mov']),mediaIds:Object.fromEntries(items.map(item=>[item.path,item.id])),handledTrash:new Set(),saving:false,operating:false,bundleReviewInfo:null,bundleReviewAnchor:null,bundleReviewRevision:0,names:{include:'已纳入',pending:'待核对',hold:'暂缓'},fileSize:n=>String(n),filters:['state','kind','risk'],wallUsers:{reset(){}},page:4,buildFolders(){},render(){scope.syncBundleReviewControls();},api:async route=>{apiCalls.push(route);return audit;},request:async()=>{planReads++;return {items};}};
-const browse=require(require('path').join(require('path').dirname(process.argv[1]),'management_browse.js'));
-scope.managementItemsFor=browse.managementItemsFor;
-vm.createContext(scope);const source=fs.readFileSync(process.argv[1],'utf8');vm.runInContext(source.slice(0,source.indexOf('function photoPreviewSource(')),scope);
+const scope={$,data:{items},selected:new Set(['mov']),mediaIds:Object.fromEntries(items.map(item=>[item.path,item.id])),
+  handledTrash:new Set(),saving:false,operating:false,names:{include:'已纳入',pending:'待核对',hold:'暂缓'},
+  fileSize:n=>String(n),page:4,api:async route=>{apiCalls.push(route);return audit;},
+  request:async()=>{planReads++;return {items};}};
+const setup=require(require('path').join(require('path').dirname(process.argv[1]),'frontend/bundle-review-test.cjs'));
+setup(scope, tag=>new Element(tag), node=>nodes.set(node.id,node));
 """
 
     def test_actual_review_ui_displays_candidates_plans_warnings_and_only_selects_photos(self):
         self.node(self.ui_fixture() + r"""
-(async()=>{await scope.openBundleReview(items[0]);if(!apiCalls[0].endsWith('/jpg'))throw Error('wrong photo request');const text=JSON.stringify($('bundle-review-items').children);if(!text.includes('XMP')||!text.includes('同名照片有多项候选')||!text.includes('重新扫描')||!text.includes('用户/样例'))throw Error('lost audit detail');if(!$('bundle-review-message').textContent.includes('Live Photo'))throw Error('missing warning');if($('bundle-review-select').disabled)throw Error('cannot select known photos');await $('bundle-review-select').onclick();if([...scope.selected].join(',')!=='jpg,raw'||scope.data.items[0].state!=='include'||scope.data.items[1].state!=='pending'||planReads!==1)throw Error('selection changed plan or included video');if($('bundle-review-dialog').open||$('risk').value!=='selected'||$('kind').value!=='照片'||scope.page!==0)throw Error('selected pair not visible');if(!$('notice').textContent.includes('替换'))throw Error('missing selection notice');})().catch(e=>{console.error(e);process.exitCode=1;});
+(async()=>{await scope.openBundleReview(items[0]);if(!apiCalls[0].endsWith('/jpg'))throw Error('wrong photo request');const text=JSON.stringify($('bundle-review-items').children);if(!text.includes('XMP')||!text.includes('同名照片有多项候选')||!text.includes('重新扫描')||!text.includes('用户/样例'))throw Error('lost audit detail');if(!$('bundle-review-message').textContent.includes('Live Photo'))throw Error('missing warning');if($('bundle-review-select').disabled)throw Error('cannot select known photos');await $('bundle-review-select').onclick();if([...scope.selected].join(',')!=='jpg,raw'||scope.data.items[0].state!=='include'||scope.data.items[1].state!=='pending'||planReads!==1)throw Error('selection changed plan or included video');if($('bundle-review-dialog').open||scope.selectionKind!=='照片')throw Error('wrong photo selection');})().catch(e=>{console.error(e);process.exitCode=1;});
 """)
 
     def test_review_selection_is_disabled_for_snapshot_cleaned_member_and_active_copy(self):
@@ -134,9 +136,30 @@ vm.createContext(scope);const source=fs.readFileSync(process.argv[1],'utf8');vm.
 (async()=>{await scope.openBundleReview(items[0]);for(const mode of ['snapshot','trashed','busy','unknown']){audit.restored_snapshot=mode==='snapshot';scope.handledTrash=new Set(mode==='trashed'?[items[1].path]:[]);scope.operating=mode==='busy';if(mode==='unknown')delete scope.mediaIds[items[1].path];scope.syncBundleReviewControls();if(!$('bundle-review-select').disabled)throw Error('selection allowed '+mode);}if(planReads)throw Error('selection auto ran');})().catch(e=>{console.error(e);process.exitCode=1;});
 """)
 
+    def test_wrong_anchor_or_undisclosed_member_cannot_replace_selection(self):
+        self.node(self.ui_fixture() + r"""
+(async()=>{
+  for(const mismatch of [
+    {selected_id:'raw'},
+    {photo_ids:['raw']},
+    {photo_ids:['jpg','jpg']},
+    {items:[{...audit.items[0],path:'/generated/other.JPG'},...audit.items]},
+    {items:audit.items.slice(0,1)},
+    {items:[audit.items[0],{...audit.items[1],path:'/generated/other.DNG'}]},
+  ]){
+    scope.api=async()=>({...audit,...mismatch});
+    await scope.openBundleReview(items[0]);
+    const button=$('bundle-review-select');
+    if(!button.disabled||!$('bundle-review-reason').textContent)throw Error('missing guard or explanation');
+    await button.onclick();
+    if(planReads||[...scope.selected].join()!=='mov')throw Error('invalid response changed the selection');
+  }
+})().catch(e=>{console.error(e);process.exitCode=1;});
+""")
+
     def test_closed_or_replaced_review_ignores_late_result_and_failure_offers_retry(self):
         self.node(self.ui_fixture() + r"""
-(async()=>{let pending=[];scope.api=route=>new Promise((resolve,reject)=>pending.push({resolve,reject}));const first=scope.openBundleReview(items[0]);$('bundle-review-close').onclick();pending[0].resolve(audit);await first;if(scope.bundleReviewInfo||$('bundle-review-dialog').open)throw Error('late result restored closed review');const old=scope.openBundleReview(items[0]),next=scope.openBundleReview(items[1]);pending[2].resolve({...audit,message:'latest'});await next;pending[1].resolve({...audit,message:'old'});await old;if($('bundle-review-message').textContent!=='latest')throw Error('old response overwrote current');const failed=scope.openBundleReview(items[0]);pending[3].reject(Error('offline'));await failed;if($('bundle-review-retry').hidden||$('bundle-review-error').hidden||!$('bundle-review-select').disabled)throw Error('failed request enabled selection');scope.api=async()=>audit;await $('bundle-review-retry').onclick();if(!scope.bundleReviewInfo||!$('bundle-review-error').hidden||$('bundle-review-select').disabled)throw Error('retry did not recover');})().catch(e=>{console.error(e);process.exitCode=1;});
+(async()=>{let pending=[];scope.api=route=>new Promise((resolve,reject)=>pending.push({resolve,reject}));const first=scope.openBundleReview(items[0]);$('bundle-review-close').onclick();pending[0].resolve(audit);await first;if($('bundle-review-dialog').children.length||$('bundle-review-dialog').open)throw Error('late result restored closed review');const old=scope.openBundleReview(items[0]),next=scope.openBundleReview(items[1]);pending[2].resolve({...audit,message:'latest'});await next;pending[1].resolve({...audit,message:'old'});await old;if($('bundle-review-message').textContent!=='latest')throw Error('old response overwrote current');const failed=scope.openBundleReview(items[0]);pending[3].reject(Error('offline'));await failed;if($('bundle-review-retry').hidden||$('bundle-review-error').hidden||!$('bundle-review-select').disabled)throw Error('failed request enabled selection');scope.api=async()=>audit;await $('bundle-review-retry').onclick();if(!$('bundle-review-items').children.length||!$('bundle-review-error').hidden||$('bundle-review-select').disabled)throw Error('retry did not recover');})().catch(e=>{console.error(e);process.exitCode=1;});
 """)
 
     def test_cancel_during_latest_plan_read_keeps_existing_selection_and_writes_nothing(self):
@@ -171,6 +194,25 @@ vm.createContext(scope);const source=fs.readFileSync(process.argv[1],'utf8');vm.
 
     def test_confirmed_start_exits_empty_selection_filter_but_other_filters_and_failed_start_stay(self):
         self.node(self.ui_fixture() + r"""
-Object.assign(scope,{executionPreview:{token:'generated'},executionConfirmed:true,executionSubmitting:false,syncExecutionControls(){},monitorRevision:0,operationTimer:null,clearTimeout(){},error(){},refreshOperations(){},render(){}});vm.runInContext(source.slice(source.indexOf('async function submitExecution('),source.indexOf('function activeOperation')),scope);
-(async()=>{for(const mode of ['selected','copied','failed']){scope.executionPreview={token:'generated'};scope.operating=false;scope.selected=new Set(['jpg','raw']);scope.executionConfirmed=true;$('risk').value=mode==='failed'?'selected':mode;scope.api=async()=>{if(mode==='failed')throw Error('not confirmed');return {};};await scope.submitExecution();if(mode==='failed'){if(scope.selected.size!==2||$('risk').value!=='selected')throw Error('unconfirmed start changed selection');}else if(scope.selected.size||$('risk').value!==(mode==='selected'?'':mode))throw Error('wrong post-start filter '+mode);}})().catch(e=>{console.error(e);process.exitCode=1;});
+vm.createContext(scope);const source=fs.readFileSync(process.argv[1],'utf8');
+Object.assign(scope,{browse:{},executionConfirmed:true,executionSubmitting:false,confirmationRefresh:null,syncExecutionControls(){},
+  monitorRevision:0,operationTimer:null,clearTimeout(){},error(){},refreshOperations(){},render(){}});
+vm.runInContext(source.slice(source.indexOf('function previewScopeChanged('),source.indexOf('function syncExecutionControls(')),scope);
+vm.runInContext(source.slice(source.indexOf('async function submitExecution('),source.indexOf('function activeOperation')),scope);
+(async()=>{
+  for(const mode of ['selected','copied','failed','missing']){
+    const uncertain=mode==='failed'||mode==='missing';
+    scope.executionPreview={token:'generated',selectionIds:['jpg','raw']};
+    scope.operating=false;scope.selected=new Set(['jpg','raw']);scope.executionConfirmed=true;
+    scope.browse.risk=uncertain?'selected':mode;
+    scope.api=async()=>{
+      if(mode==='failed')throw Error('not confirmed');
+      return mode==='missing'?{}:{id:'a'.repeat(24)};
+    };
+    await scope.submitExecution();
+    if(uncertain){
+      if(scope.selected.size!==2||scope.browse.risk!=='selected')throw Error('unconfirmed start changed selection');
+    }else if(scope.selected.size||scope.browse.risk!==(mode==='selected'?'':mode))throw Error('wrong post-start filter '+mode);
+  }
+})().catch(e=>{console.error(e);process.exitCode=1;});
 """)

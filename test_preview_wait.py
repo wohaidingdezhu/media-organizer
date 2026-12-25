@@ -26,6 +26,35 @@ vm.runInContext(fs.readFileSync(root+'/duplicate_review.js','utf8'),scope);
 class PreviewWaitTests(unittest.TestCase):
     node = test_direct_cleanup.DirectCleanupTests.node
 
+    def test_same_count_selection_change_during_preview_requires_a_new_token(self):
+        self.node(SETUP + r'''
+(async()=>{
+const checking=scope.previewOperation('trash');
+scope.selected.delete(picks[0]);scope.selected.add(a.id);
+pending[0].resolve(reply());await checking;
+assert(!$('execution-confirm').checked&&$('execution-confirm').disabled);
+assert($('execution-error').textContent.includes('重新预览'));
+scope.selected=new Set(picks);scope.syncExecutionControls();
+assert(!scope.executionPreview.token&&$('execution-start').disabled);
+assert.equal(pending.length,1);
+})().catch(error=>{console.error(error);process.exitCode=1;});
+''')
+
+    def test_group_confirmation_ignores_unrelated_picks_but_locks_after_keeper_is_trashed(self):
+        self.node(SETUP + DUPLICATE_SETUP + r'''
+(async()=>{
+const checking=duplicateActions.preview(a,[b]);
+pending[0].resolve({mode:'trash',token:'group',items:[b],bytes:12});await checking;
+$('execution-confirm').checked=true;$('execution-confirm').onchange();
+scope.selected.clear();scope.syncExecutionControls();
+assert(!$('execution-start').disabled);
+scope.handledTrash.add(a.path);scope.syncExecutionControls();
+assert(!$('execution-confirm').checked&&$('execution-start').disabled);
+assert($('execution-error').textContent.includes('重新预览'));
+assert.equal(pending.length,1);
+})().catch(error=>{console.error(error);process.exitCode=1;});
+''')
+
     def test_cancel_settles_the_caller_before_the_readonly_request_returns(self):
         self.node(SETUP + r'''
 (async()=>{
@@ -46,7 +75,7 @@ const first=duplicateActions.preview(a,[b]);$('execution-cancel').onclick();
 scope.error('另一次请求的错误');pending[0].resolve(reply('abandoned'));
 await first;
 assert($('error').textContent.includes('另一次请求的错误'));
-assert.deepEqual([...scope.selected],[b.id]);assert.equal(pending.length,1);
+assert.deepEqual([...scope.selected],picks);assert.equal(pending.length,1);
 })().catch(error=>{console.error(error);process.exitCode=1;});
 ''')
 
@@ -55,8 +84,54 @@ assert.deepEqual([...scope.selected],[b.id]);assert.equal(pending.length,1);
 (async()=>{
 const first=duplicateActions.preview(a,[b]);pending[0].reject(Error('本组文件已变化'));
 await assert.rejects(first,/本组文件已变化/);
-assert(!scope.saving&&!$('execution').open);assert.deepEqual([...scope.selected],[b.id]);
+assert(!scope.saving&&!$('execution').open);assert.deepEqual([...scope.selected],picks);
 assert.equal(intervals.size,0);assert.equal(pending.length,1);
+})().catch(error=>{console.error(error);process.exitCode=1;});
+''')
+
+    def test_duplicate_start_removes_only_this_group_and_does_not_leak_the_keeper(self):
+        self.node(SETUP + DUPLICATE_SETUP + r'''
+vm.runInContext(management.slice(management.indexOf('async function submitExecution('),management.indexOf('function activeOperation(')),scope);
+Object.assign(scope,{monitorRevision:0,operationTimer:null,clearTimeout(){},refreshOperations(){},browse:{risk:'selected'}});
+(async()=>{
+const unrelated=picks.slice(0,102);
+async function confirm(preview,token){
+  const check=pending.shift();
+  assert.deepEqual([...check.body.ids],[b.id]);
+  check.resolve({mode:'trash',token,items:[b],bytes:12});
+  await preview;
+  $('execution-confirm').checked=true;
+  $('execution-confirm').onchange();
+  const starting=scope.submitExecution();
+  await scope.submitExecution();
+  assert.equal(pending.length,1);
+  const request=pending.shift();
+  assert.equal(request.route,'api/operations/start');
+  assert.deepEqual({...request.body},{token});
+  assert.deepEqual([...scope.selected],[...unrelated,a.id,b.id]);
+  request.resolve({id:'e'.repeat(24)});
+  await starting;
+  assert.equal(scope.browse.risk,'selected');
+}
+scope.selected=new Set([...unrelated,a.id,b.id]);
+await confirm(duplicateActions.preview(a,[b]),'group');
+assert.deepEqual([...scope.selected],unrelated);
+scope.operating=false;
+scope.selected.add(a.id);scope.selected.add(b.id);
+await confirm(scope.previewTrashItem(b),'single');
+assert.deepEqual([...scope.selected],[...unrelated,a.id]);
+})().catch(error=>{console.error(error);process.exitCode=1;});
+''')
+
+    def test_invalid_or_already_handled_duplicate_members_cannot_replace_picks(self):
+        self.node(SETUP + DUPLICATE_SETUP + r'''
+(async()=>{
+await assert.rejects(duplicateActions.preview(a,[a]),/重新核对/);
+await assert.rejects(duplicateActions.preview(a,[{path:'missing'}]),/重新核对/);
+scope.handledTrash.add(a.path);
+await assert.rejects(duplicateActions.preview(a,[b]),/重新核对/);
+assert.equal(pending.length,0);
+assert.deepEqual([...scope.selected],picks);
 })().catch(error=>{console.error(error);process.exitCode=1;});
 ''')
 
@@ -142,8 +217,7 @@ assert.deepEqual([...scope.selected],picks);assert.equal(pending.length,2);
     def test_quick_copy_escape_ignores_late_result_and_preserves_external_busy_state(self):
         self.node(SETUP + r'''
 (async()=>{
-$('quick-destination').value='C:\\generated\\copies';$('quick-all-batches').checked=true;
-const waiting=scope.previewOperation('copy',false,false,true);
+const waiting=scope.previewOperation('copy',false,false,{destination:'C:\\generated\\copies',all_batches:true});
 assert.equal(pending[0].route,'api/operations/quick-preview');assert(pending[0].body.all_batches);
 assert.equal(pending[0].body.destination,'C:\\generated\\copies');
 scope.operating=true;let prevented=false;

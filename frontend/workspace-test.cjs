@@ -28,7 +28,7 @@ async function until(fn, reason) {
   assert.fail(reason);
 }
 
-function fixture(html, route, initialJobs = [], sourceItems = items) {
+function fixture(html, route, initialJobs = [], sourceItems = items, readSettings = null) {
   const errors = [];
   const console = new VirtualConsole();
   console.on('jsdomError', error => errors.push(error.message));
@@ -56,18 +56,18 @@ function fixture(html, route, initialJobs = [], sourceItems = items) {
         const reply = value => ({ok: true, json: async () => value});
         if (/^api\/operations\/[a-f0-9]+\/remaining$/.test(path)) {
           return new Promise((resolve, reject) => remainingRequests.push({
-            resolve:advice => resolve(reply(advice)), reject,
+            resolve:advice => resolve(reply(advice)), reject, signal:options?.signal,
           }));
         }
         switch (path) {
           case 'api/media':
             return reply({available: true, ids_by_path: Object.fromEntries(sourceItems.map(item => [item.path, item.id]))});
           case 'api/organization':
-            if(delayFolders && ['folder-preview','folder-apply'].includes(payload?.action))return new Promise((resolve,reject)=>folderRequests.push({payload,resolve:value=>resolve(reply(value)),reject}));
+            if(delayFolders && ['folder-preview','folder-apply'].includes(payload?.action))return new Promise((resolve,reject)=>folderRequests.push({payload,signal:options.signal,resolve:value=>resolve(reply(value)),reject}));
             if(payload?.action==='folder-preview')return reply({folder:payload.folder,revision:'r',
               changed_count:payload.ids.length,reset_count:payload.ids.length,
-              items:sourceItems.filter(item=>payload.ids.includes(item.id)).map(item=>({path:item.path,before:item.suggested_path,after:payload.folder+'/'+item.name,changed:true}))});
-            return reply({items:sourceItems, counts: {total: sourceItems.length, pending: sourceItems.length, include: 0, hold: 0}, folder_count: 1, review: {blocked: 0}});
+              items:sourceItems.filter(item=>payload.ids.includes(item.id)).map(item=>({id:item.id,path:item.path,before:item.suggested_path,after:payload.folder+'/'+item.name,changed:true}))});
+            return reply({revision:'initial', items:sourceItems, counts: {total: sourceItems.length, pending: sourceItems.length, include: 0, hold: 0}, folder_count: 1, review: {blocked: 0}});
           case 'api/photos':
             return reply({items: sourceItems.filter(item => item.kind === '照片').map(item => ({...item, month: '2026/11', preview: 'previews/sample.png'}))});
           case 'api/users':
@@ -107,7 +107,7 @@ function fixture(html, route, initialJobs = [], sourceItems = items) {
             }));
             return reply({items:[], message:'生成样例记录'});
           case 'api/organize-settings':
-            return reply({destination: '', all_batches: false});
+            return reply(readSettings ? await readSettings() : {destination: '', all_batches: false, revision:'r1'});
           case 'api/duplicates':
             if (++dupeLoads === 1) return {ok: false, json: async () => ({error: '临时读取失败'})};
             return reply({groups, warnings: [], counts: {groups: 11, files: 221, redundant_logical_bytes: 2520}});
@@ -201,6 +201,16 @@ async function verifyCancelledDuplicateReview() {
     node('duplicate-retry').click();
     await until(() => articles().length === 10, 'photo and video duplicate groups ready');
     const photoGroup = articles()[0], videoGroup = articles()[1];
+    // 在主清单跨三页勾选后，单独核对 201 张照片，再切到两段视频。
+    const run = code => dom.window.eval(code);
+    run('selected=new Set(data.items.slice(0,104).map(item=>item.id));browse.risk="selected";page=2;render()');
+    const picks = Array.from(run('selected'));
+    const unchanged = () => {
+      assert.equal(run('selected.size'),104,'independent duplicate preview replaced the main batch');
+      assert.deepEqual(Array.from(run('selected')),picks);
+      assert.equal(run('browse.risk'),'selected');
+      assert.equal(run('page'),2);
+    };
     for (const count of [100, 150, 200, 201]) {
       [...photoGroup.querySelectorAll('button')].find(button => button.textContent.startsWith('再显示')).click();
       await until(() => photoGroup.querySelectorAll('.duplicate-member').length === count, 'expand photo group');
@@ -213,7 +223,7 @@ async function verifyCancelledDuplicateReview() {
     node('execution-cancel').click();
     const keeper = videoGroup.querySelector('[aria-label="选作本组保留项 Video 0 0"]');
     await until(() => !keeper.disabled, 'cancel releases review before old response');
-    assert.equal(dom.window.eval('selected.size'), 200);
+    unchanged();
     keeper.click();await until(() => !preview(videoGroup).disabled, 'video keeper remains available');
     preview(videoGroup).click();assert.equal(previewRequests.length, 2);
     assert.deepEqual(calls.filter(call => call.path === 'api/operations/preview')[1].payload.ids, [groups[1].items[1].id]);
@@ -227,12 +237,14 @@ async function verifyCancelledDuplicateReview() {
     assert(videoGroup.querySelector('.error').textContent.includes('当前视频组磁盘断连'));
     assert(!photoGroup.querySelector('.error'));
     assert.equal(keeper.getAttribute('aria-pressed'), 'true');
+    unchanged();
 
     preview(videoGroup).click();previewRequests[2].resolve();
     await until(() => node('execution').open && !dom.window.eval('saving'), 'video retry reaches confirmation');
     assert(node('execution-items').textContent.includes(groups[1].items[1].path));
     assert(!node('execution-confirm').checked && node('execution-start').disabled);
     node('execution-cancel').click();
+    unchanged();
     assert.equal(calls.filter(call => call.path === 'api/operations/start').length, 0);
     assert.deepEqual(errors, []);
   } finally {
@@ -832,6 +844,73 @@ async function verifyWorkspaceBatchLimits() {
   } finally {dom.window.close();}
 }
 
+async function verifyFilterTransitions() {
+  const source=items.map((item,i)=>({...item, kind:i?'照片':'视频'}));
+  const {dom,calls,errors}=fixture(photos,'photos.html',[],source);
+  const {window}=dom, node=id=>get(window.document,id);
+  try {
+    await until(()=>window.eval('!!data&&!saving&&!operating&&photos.size===200'),'photo filters ready');
+    change(window,node('photo-month'),'2026/11');
+    change(window,node('kind'),'');
+    assert.equal(node('view-mode').value,'list','all media must also show videos');
+    assert.equal(window.eval('visible.length'),201);
+    change(window,node('photo-month'),'2026/11');
+    assert.equal(window.eval('visible.length'),200);
+    change(window,node('kind'),'视频');
+    assert.equal(node('photo-month').value,'');
+    assert(node('photo-month').disabled);
+    assert.equal(window.eval('visible.length'),1);
+    change(window,node('kind'),'');
+    node('select-all-current').click();
+    node('next').click();
+    node('select-page').click();
+    const search=node('search');
+    const compose=value=>{
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype,'value').set.call(search,value);
+      search.dispatchEvent(new window.InputEvent('input',{bubbles:true,isComposing:true}));
+    };
+    search.dispatchEvent(new window.CompositionEvent('compositionstart',{bubbles:true}));
+    compose('yang');
+    assert.equal(window.eval('selected.size'),100,'uncommitted text must not clear the selection');
+    assert.equal(window.eval('page'),1);
+    assert.equal(window.eval('visible.length'),201);
+    compose('');
+    search.dispatchEvent(new window.CompositionEvent('compositionend',{bubbles:true}));
+    assert.equal(window.eval('selected.size'),100);
+    change(window,search,'  ');
+    assert.equal(window.eval('selected.size'),100);
+    assert.equal(window.eval('page'),1,'whitespace does not change the results');
+    change(window,node('sort'),'name');
+    assert.equal(window.eval('selected.size'),100);
+    assert(node('browse-options-summary').textContent.includes('1 项生效'));
+    search.dispatchEvent(new window.CompositionEvent('compositionstart',{bubbles:true}));
+    compose('样例-199');
+    search.dispatchEvent(new window.CompositionEvent('compositionend',{bubbles:true}));
+    assert.equal(window.eval('visible.length'),1);
+    assert.equal(window.eval('selected.size'),0);
+    node('select-all-current').click();
+    change(window,node('risk'),'selected');
+    node('clear').click();
+    assert.equal(window.eval('visible.length'),0);
+    assert(!node('exit-selected').hidden);
+    node('exit-selected').click();
+    assert.equal(window.eval('visible.length'),1);
+    assert.equal(search.value,'样例-199');
+    assert.equal(node('sort').value,'name');
+    change(window,search,'JPG');
+    node('select-all-current').click();
+    change(window,search,' jpg ');
+    assert.equal(window.eval('selected.size'),50);
+    assert.equal(search.value,' jpg ');
+    node('reset-filters').click();
+    assert.equal(search.value,'');
+    assert.equal(window.eval('selected.size'),0);
+    assert.equal(node('browse-options-summary').textContent,'筛选与排序');
+    assert(!calls.some(c=>c.path==='api/operations/start'));
+    assert.deepEqual(errors,[]);
+  } finally {window.close();}
+}
+
 async function verifyBrowseSelectionScope() {
   const video = {...items[0], kind:'视频', name:'生成视频.mp4', path:'G:\\生成\\video.mp4'};
   const ui = fixture(organize, 'organize.html', [], [video, ...items.slice(1)]);
@@ -881,7 +960,256 @@ async function verifyBrowseSelectionScope() {
   }
 }
 
+async function verifyQuickSettings() {
+  let finishRead;
+  const delayed = new Promise(resolve => {finishRead=resolve;});
+  const {dom,errors,calls} = fixture(organize,'organize.html',[],items,()=>delayed);
+  const node = id => get(dom.window.document,id);
+  try {
+    await until(()=>node('quick-destination')?.disabled===false,'editable while loading settings');
+    const destination = 'G:\\新目录\\副本';
+    change(dom.window,node('quick-destination'),destination);
+    assert(node('quick-save-settings').disabled);
+    finishRead({revision:'initial',destination:'/generated/old',all_batches:true});
+    await until(()=>!node('quick-save-settings').disabled,'settings loaded');
+    assert.equal(node('quick-destination').value,destination);
+    assert.equal(node('quick-all-batches').checked,false,'late read must not broaden the draft');
+    const writes=[];
+    const originalFetch=dom.window.fetch;
+    dom.window.fetch=(path,options)=>{
+      if(path!=='api/organize-settings')return originalFetch(path,options);
+      if(!options?.body)return Promise.resolve({ok:true,json:async()=>({revision:'new',destination:'',all_batches:true})});
+      return new Promise((resolve,reject)=>writes.push({payload:JSON.parse(options.body),resolve,reject}));
+    };
+    node('quick-save-settings').click();
+    node('quick-save-settings').click();
+    assert.equal(writes.length,1);
+    assert(node('quick-destination').disabled && node('quick-correct').disabled);
+    assert.deepEqual(writes[0].payload,{action:'preferences',destination,all_batches:false,revision:'initial'});
+    writes[0].reject(Error('设置已变化'));
+    await until(()=>node('quick-reload')&&!node('quick-reload').disabled,'settings can be read again');
+    node('quick-reload').click();
+    await until(()=>!node('quick-reload'),'updated revision');
+    assert.equal(node('quick-destination').value,destination);
+    node('quick-save-settings').click();
+    assert.deepEqual(writes[1].payload,{...writes[0].payload,revision:'new'});
+    writes[1].resolve({ok:true,json:async()=>({revision:'saved',destination,all_batches:false})});
+    await until(()=>!node('quick-preview').disabled,'retry successful');
+    node('quick-preview').click();
+    const preview=calls.find(call=>call.path==='api/operations/quick-preview');
+    assert.deepEqual(preview.payload,{destination,all_batches:false});
+    assert(!calls.some(call=>call.path==='api/operations/start'));
+    assert.deepEqual(errors,[]);
+  } finally { dom.window.close(); }
+}
+
+async function verifyCrossPageReviewConflict() {
+  const source = items.slice(0,104).map((item,index) => ({...item,kind:index%2?'视频':'照片'}));
+  const {dom,errors,calls} = fixture(organize,'organize.html',[],source);
+  const run = code => dom.window.eval(code);
+  const node = id => get(dom.window.document,id);
+  try {
+    await until(()=>node('select-all-current')?.disabled===false && run('basketReady'),'review ready');
+    for (let page=0;page<3;page++) {
+      if (page) node('next').click();
+      node('select-all-current').click();
+    }
+    change(dom.window,node('risk'),'selected');
+    node('next').click();
+    node('next').click();
+    const picks = Array.from(run('selected'));
+    assert.equal(picks.length,104);
+    const writes = [];
+    const originalFetch = dom.window.fetch;
+    dom.window.fetch=(path,options)=>{
+      if (path!=='api/organization') return originalFetch(path,options);
+      return new Promise((resolve,reject)=>writes.push({payload:JSON.parse(options.body),resolve,reject}));
+    };
+    node('include').click();
+    node('include').click();
+    assert.equal(writes.length,1);
+    assert.deepEqual(writes[0].payload,{ids:picks,state:'include',revision:'initial'});
+    assert(node('review-message').textContent.includes('正在保存 104 项'));
+    assert(node('trash-files').disabled && node('clear').disabled && node('previous').disabled);
+    const rows = source.map(item=>({...item}));
+    rows[0].suggested_path='其他目录/更新.jpg';
+    rows[51].state='hold';
+    rows[103].selectable=false;
+    const latest = {...run('data'),revision:'current',items:rows};
+    writes[0].resolve({ok:false,status:409,json:async()=>({error:'整理计划已变化，本批未保存。',plan:latest})});
+    await until(()=>!run('saving'),'stale review unlocked');
+    const kept = picks.filter((_,index)=>![0,51,103].includes(index));
+    assert.equal(writes.length,1,'must not replay an outdated review');
+    assert.deepEqual(Array.from(run('selected')),kept);
+    assert.equal(run('page'),2);
+    assert.equal(run('visible.length'),101);
+    assert(node('review-message').textContent.includes('本批未保存'));
+    assert(node('review-message').textContent.includes('取消勾选 3 项'));
+    assert(!node('include').disabled && node('copy-files').disabled);
+    node('include').click();
+    assert.deepEqual(writes[1].payload,{ids:kept,state:'include',revision:'current'});
+    writes[1].reject(Error('临时断开'));
+    await until(()=>!run('saving'),'failed review unlocked');
+    assert(node('review-message').textContent.includes('临时断开'));
+    assert.deepEqual(Array.from(run('selected')),kept);
+    node('include').click();
+    assert.deepEqual(writes[2].payload,writes[1].payload);
+    const updated=rows.map(row=>kept.includes(row.id)?{...row,state:'include'}:row);
+    writes[2].resolve({ok:true,json:async()=>({...latest,revision:'saved',items:updated})});
+    await until(()=>!run('saving'),'review retry saved');
+    assert(!node('copy-files').disabled);
+    assert.deepEqual(Array.from(run('selected')),kept);
+    assert.equal(run('data.items[51].state'),'hold');
+    node('clear').click();
+    assert(!node('review-message'));
+    assert(!calls.some(call=>call.path==='api/operations/start'));
+    assert.deepEqual(errors,[]);
+  } finally {dom.window.close();}
+}
+
+async function verifyTargetEditor() {
+  const {dom,errors} = fixture(organize,'organize.html');
+  const node = id => get(dom.window.document,id);
+  const edit = () => node('rows').querySelector('button[aria-label^="调整分类位置"]');
+  const run = code=>dom.window.eval(code);
+  try {
+    await until(()=>edit()?.disabled===false,'editor ready');
+    run('selected=new Set(data.items.slice(0,104).map(item=>item.id));page=2;render()');
+    change(dom.window,node('risk'),'selected');
+    node('next').click();
+    node('next').click();
+    const picks=Array.from(run('selected'));
+    assert.equal(picks.length,104);
+    const pending=[];
+    const originalFetch=dom.window.fetch;
+    dom.window.fetch=(path,options)=>{
+      if(path!=='api/organization')return originalFetch(path,options);
+      return new Promise((resolve,reject)=>pending.push({payload:JSON.parse(options.body),resolve,reject}));
+    };
+    edit().click();
+    const staleRow=run('pageItems[0]');
+    const target='旅行/自定义.jpg';
+    change(dom.window,node('editor-target'),target);
+    node('editor-save').click();
+    node('editor-save').click();
+    assert.equal(pending.length,1);
+    assert.deepEqual(pending[0].payload,{action:'target',id:identifier(101),target,revision:'initial'});
+    const cancel=new dom.window.Event('cancel',{cancelable:true});
+    node('target-editor').dispatchEvent(cancel);
+    assert(cancel.defaultPrevented && node('target-editor').open && node('editor-cancel').disabled);
+    pending[0].reject(Error('暂时无法保存'));
+    await until(()=>!node('editor-error').hidden,'path save error');
+    assert.equal(node('editor-target').value,target);
+    assert.equal(dom.window.document.activeElement,node('editor-target'));
+    assert.deepEqual(Array.from(run('selected')),picks);
+    node('editor-save').click();
+    const updated={...run('data'),revision:'saved',items:items.map((item,i)=>i===100 ?
+      {...item,suggested_path:target,target_edited:true}:item)};
+    pending[1].resolve({ok:true,json:async()=>updated});
+    await until(()=>!node('target-editor').open,'editor saved');
+    assert.deepEqual(Array.from(run('selected')),picks);
+    assert.equal(node('risk').value,'selected');
+    assert.equal(run('page'),2);
+    // 模拟弹窗关闭时旧行的 React 回调还未替换，不能把旧路径与新版本号一起提交。
+    assert.equal(node('rows').querySelector('.target-path').textContent,target);
+    run('workspaceMediaActions').reset({...staleRow,target_edited:true});
+    assert.equal(pending.length,2,'stale reset must not submit');
+    run('workspaceMediaActions').edit(staleRow);
+    assert.equal(node('editor-target').value,target);
+    node('editor-cancel').click();
+    edit().click();
+    assert.equal(node('editor-target').value,target);
+    node('editor-cancel').click();
+    change(dom.window,node('folder'),'照片');
+    await until(()=>edit()?.getAttribute('aria-label').endsWith(' 样例-1.jpg'),'new folder page rendered');
+    run('workspaceMediaActions').edit(staleRow);
+    assert(!node('target-editor').open,'ignore clicks from the previous page');
+    node('select-all-current').click();
+    assert(run('selected.size')>1);
+    const count=run('selected.size');
+    edit().click();
+    change(dom.window,node('editor-target'),'旅行/又一张.jpg');
+    node('editor-save').click();
+    assert.equal(pending[2].payload.revision,'saved');
+    const changed=updated.items.map(item=>item.id===pending[2].payload.id ?
+      {...item,suggested_path:pending[2].payload.target,target_edited:true}:item);
+    pending[2].resolve({ok:true,json:async()=>({...updated,items:changed})});
+    await until(()=>!node('target-editor').open,'moved outside current folder filter');
+    assert.equal(run('selected.size'),count-1);
+    assert(!run('selected').has(pending[2].payload.id));
+    assert.deepEqual(errors,[]);
+  } finally { dom.window.close(); }
+}
+
+async function verifyActivityFilters() {
+  const source=items.map((item,index)=>({...item,kind:index%2?'视频':'照片'}));
+  const {dom,calls,errors,previewRequests}=fixture(organize,'organize.html',[],source);
+  const run=code=>dom.window.eval(code),node=id=>get(dom.window.document,id);
+  const filter=risk=>change(dom.window,node('risk'),risk);
+  try {
+    await until(()=>node('rows').querySelector('input')?.disabled===false,'activity controls ready');
+    const fetch=dom.window.fetch;
+    const handled={copy:[],trash:[]};
+    const poll=()=>run('refreshOperations()');
+    let offline=false;
+    dom.window.fetch=async (path,options)=>{
+      if(path!=='api/operations')return fetch(path,options);
+      if(offline)throw Error('模拟断线');
+      return {ok:true,json:async()=>({jobs:[],record_count:0,warnings:[],handled})};
+    };
+    filter('remaining');
+    run('workspaceMediaActions.select(visible[0],true);workspaceMediaActions.select(visible[101],true)');
+    node('next').click();node('next').click();
+    node('trash-files').click();
+    previewRequests[0].resolve();
+    await until(()=>!node('execution-confirm').disabled,'first cleanup scope ready');
+    node('execution-confirm').click();
+    assert(!node('execution-start').disabled);
+    dom.window.dispatchEvent(new dom.window.Event('focus'));
+    assert(node('execution-start').disabled);
+    await until(()=>!node('execution-start').disabled,'unchanged preview remains confirmed after refresh');
+    handled.copy=[source[0].path];
+    dom.window.dispatchEvent(new dom.window.Event('focus'));
+    assert(node('execution-start').disabled,'refocus must lock the old confirmation during refresh');
+    await until(()=>node('execution-error').textContent.includes('已变化'),'refocus invalidates a changed preview');
+    assert.equal(run('visible.length'),200);
+    assert.equal(run('page'),2);
+    assert.deepEqual(Array.from(run('selected')),[source[101].id],'newly hidden photo must not stay in the next cleanup');
+    assert(node('execution-start').disabled && !node('execution-confirm').checked,'old scope still confirmed');
+    assert(node('execution-error').textContent.includes('重新预览'));
+    node('execution-start').click();
+    assert(!calls.some(call=>call.path==='api/operations/start'));
+    node('execution-cancel').click();
+    node('trash-files').click();
+    assert.deepEqual(calls.filter(call=>call.path==='api/operations/preview').at(-1).payload.ids,[source[101].id]);
+    node('execution-cancel').click();
+    filter('copied');
+    assert.equal(run('visible[0].id'),source[0].id);
+    handled.copy=[source[1].path];
+    await poll();
+    assert.equal(run('visible[0].id'),source[1].id,'same count, different path');
+    filter('trashed');
+    handled.trash=[source[2].path];
+    await poll();
+    assert.equal(run('visible[0].id'),source[2].id);
+    filter('remaining');
+    assert.equal(run('visible.length'),199);
+    run('workspaceMediaActions.select(visible[0],true);workspaceMediaActions.select(visible[1],true)');
+    filter('selected');
+    offline=true;
+    await poll();
+    assert(node('trash-files').disabled && run('selected.size')===2);
+    offline=false;
+    handled.trash=[source[0].path];
+    await poll();
+    assert.deepEqual(Array.from(run('visible'),item=>item.id),[source[3].id]);
+    assert(!node('trash-files').disabled);
+    assert.deepEqual(errors,[]);
+  } finally { dom.window.close(); }
+}
+
 async function verifyWorkspaceSelectionScale() {
+  await verifyActivityFilters();
   const {dom,calls,errors} = fixture(organize, 'organize.html');
   const node = id => get(dom.window.document,id);
   try {
@@ -894,6 +1222,75 @@ async function verifyWorkspaceSelectionScale() {
     dom.window.eval('workspaceMediaActions.select(data.items[104],true)');
     assert(reads<1000,'one checkbox traversed the whole report: '+reads);
     assert(node('selection').textContent.includes('已勾选 105 项'));
+    // 不在“只看勾选”范围时，目录预览也不应触发五万行重新筛选。
+    dom.window.eval('render()');
+    await until(()=>node('rows').textContent.includes('generated/0'),'generated first page ready');
+    reads=0;
+    const fetchForScale=dom.window.fetch;
+    dom.window.fetch=async()=>({ok:false,json:async()=>({error:'模拟超时'})});
+    node('rows').querySelector('button[aria-label^="调整分类位置"]').click();
+    change(dom.window,node('editor-target'),'目标/样例.jpg');
+    node('editor-save').click();
+    await until(()=>node('editor-error')?.textContent.includes('模拟超时'),'editor failure on large report');
+    node('editor-cancel').click();
+    assert.equal(reads,0,'editing and retryable errors must leave the large report untouched');
+    node('batch-folder').click();
+    change(dom.window,node('batch-folder-input'),'目标/新目录');
+    node('batch-folder-preview').click();
+    await until(()=>node('batch-folder-error').textContent.includes('模拟超时'),'preview can be retried');
+    node('batch-folder-cancel').click();
+    assert.equal(reads,0,'batch folder preview must use the existing index');
+    node('hold').click();
+    await until(()=>!dom.window.eval('saving')&&node('review-message')?.textContent.includes('模拟超时'),'retryable state save');
+    assert.equal(dom.window.eval('selected.size'),105);
+    assert.equal(reads,0,'waiting and failed saves must not refilter 50,000 report rows');
+    const stopped={id:'f'.repeat(24),mode:'trash',status:'cancelled',total:200,
+      items:[],planned_items:large.slice(0,200).map(({path})=>({path,target:'回收站'}))};
+    dom.window.eval('renderOperationCards('+JSON.stringify({jobs:[stopped]})+')');
+    await dom.window.eval('reviewRemaining("'+stopped.id+'")');
+    assert(node('operations').textContent.includes('模拟超时'));
+    assert.equal(dom.window.eval('selected.size'),105);
+    assert.equal(reads,0,'failed recovery traversed report rows');
+    dom.window.eval('renderOperationCards({jobs:[]})');
+    dom.window.fetch=fetchForScale;
+    const waiting=dom.window.eval("previewOperation('trash')");
+    assert(node('execution').open);
+    node('execution-cancel').click();
+    await waiting;
+    assert.equal(reads,0,'opening and cancelling a preview must not refilter 50,000 report rows');
+    assert.equal(dom.window.eval('selected.size'),105);
+    // 复制大文件时，每秒只有字节进度变化。切回窗口还会同时刷新操作和候选篮。
+    const transfer={path:large[0].path,target:'generated-copy/0',bytes:100*1024**3,
+      status:'processing',phase:'copying',processed_bytes:0};
+    const job={id:'b'.repeat(24),mode:'copy',status:'running',total:1,items:[transfer]};
+    const history={jobs:[job],record_count:1,warnings:[],handled:{copy:[],trash:[]}};
+    dom.window.fetch=async (path,options)=>path==='api/operations'
+      ? {ok:true,json:async()=>history}:fetchForScale(path,options);
+    const poll=()=>dom.window.eval('refreshOperations()');
+    for(let tick=1;tick<=3;tick++){
+      transfer.processed_bytes=tick*1024**3;
+      await poll();
+    }
+    await until(()=>node('operations').textContent.includes('3.00 GB'),'live transfer progress');
+    await until(()=>node('rows').querySelector('input').disabled,'active job locks picks');
+    const progressReads=reads;
+    history.jobs=[];
+    history.handled.copy=[large[0].path];
+    await dom.window.eval('Promise.all([refreshOperations(),refreshBasket()])');
+    assert.deepEqual([progressReads,reads],[0,0],'progress and refocus traversed report rows');
+    assert.equal(dom.window.eval('selected.size'),105);
+    await until(()=>!node('rows').querySelector('input').disabled,'progress releases picks');
+    assert(node('rows').textContent.includes('已有复制成功记录'));
+    await dom.window.eval("mutateBasket('add',[...selected])");
+    assert.equal(reads,0,'adding to the basket traversed report rows');
+    change(dom.window,node('risk'),'remaining');
+    assert.equal(dom.window.eval('visible.length'),49999);
+    reads=0;
+    await poll();
+    assert.equal(reads,0,'unchanged operation filters traversed report rows');
+    change(dom.window,node('risk'),'');
+    dom.window.eval('selected=new Set(generated.slice(0,105).map(item=>item.id));updateSelection()');
+    dom.window.fetch=fetchForScale;
     dom.window.eval('visible=generated;page=0;renderWorkspacePage()');
     reads=0;
     node('next').click();
@@ -945,7 +1342,7 @@ async function verifyWorkspaceSelectionScale() {
     assert.equal(run('[...selected][0]'),identifier(2),'skip trashed items and retain scan order');
     node('batch-folder').click();
     assert(node('batch-folder-dialog').open);
-    assert.equal(run('folderIds.length'),200);
+    assert(node('batch-folder-summary').textContent.includes('200 项'));
     node('batch-folder-cancel').click();
     assert.equal(run('selected.size'),200);
     run('selected=new Set([visible[200].id,visible[1].id]);updateSelection()');
@@ -954,9 +1351,16 @@ async function verifyWorkspaceSelectionScale() {
     assert.equal(run('pictureSequence[0].id'),identifier(2));
     assert.equal(run('pictureSequence[1].id'),identifier(201));
     node('picture-viewer').close();
-    run('bundleReviewInfo={photo_ids:[...selected]};syncBundleReviewControls()');
+    const originalFetch=dom.window.fetch;
+    dom.window.fetch=async path=>({ok:true,json:async()=>({
+      photo_ids:[identifier(201),identifier(2)],counts:{照片:2},items:[large[200],large[1]],skipped:[],
+    })});
+    // 候选篮第 1 项已有清理记录，核对从仍可用的第 2 项发起。
+    await run('openBundleReview(visible[1])');
     assert(!node('bundle-review-select').disabled);
-    run('bundleReviewInfo=null;basketIds.clear();handledTrash.clear()');
+    node('bundle-review-close').click();
+    dom.window.fetch=originalFetch;
+    run('basketIds.clear();handledTrash.clear()');
     assert(reads<1000,'basket, folder, compare and bundle actions read '+reads+' report rows');
     dom.window.eval('data.items=data.items.slice(0,1001).map(item=>({...item,bytes:1}));selected=new Set(data.items.map(item=>item.id));updateSelection()');
     assert(node('selection').textContent.includes('1001 B'),'new report must invalidate old sizes');
@@ -968,6 +1372,62 @@ async function verifyWorkspaceSelectionScale() {
     assert.deepEqual(errors, []);
   } finally {
     dom.window.close();
+  }
+}
+
+async function verifyBundleReviewFlow() {
+  for (const video of [false,true]) {
+    const kind=video?'视频':'照片';
+    const source=items.slice(0,3).map(item=>({...item,kind}));
+    const {dom,calls,errors}=fixture(video?organize:photos,video?'organize.html':'photos.html',[],source);
+    const {window}=dom;
+    const node=id=>get(window.document,id);
+    const read=code=>window.eval(code);
+    const selector=(video?'#rows':'#photo-wall')+' button[aria-label^="'+(video?'影片整组核对':'配套文件核对')+' "]';
+    const route=(video?'api/movie-bundles/':'api/photo-bundles/')+source[0].id;
+    const originalFetch=window.fetch;
+    let attempts=0;
+    window.fetch=async(path,options)=>{
+      if(path!==route)return originalFetch(path,options);
+      attempts++;
+      if(attempts===1)return {ok:false,json:async()=>({error:'模拟暂时离线'})};
+      const members=attempts===2?[source[1].id]:[source[1].id,source[0].id];
+      return {ok:true,json:async()=>({
+        ...(video?{media_kind:kind,media_ids:members,group_key:'film',grouping_revision:'v1',title:'样例影片'}
+          :{photo_ids:members}),
+        counts:{[kind]:2},message:'只读核对',skipped:[],items:source.slice(0,2).map(item=>({...item,label:kind})),
+      })};
+    };
+    try {
+      await until(()=>window.document.querySelector(selector)&&!read('saving||operating'),'bundle action ready');
+      read('selected=new Set([data.items[2].id]);updateSelection()');
+      window.document.querySelector(selector).click();
+      await until(()=>node('bundle-review-retry')?.hidden===false,'retry available after a read failure');
+      assert(node('bundle-review-error').textContent.includes('离线'));
+      node('bundle-review-retry').click();
+      await until(()=>node('bundle-review-reason')?.textContent.includes('不一致'),'wrong group explained');
+      assert(node('bundle-review-select').disabled);
+      node('bundle-review-select').click();
+      assert.equal(read('[...selected].join()'),source[2].id);
+      assert(!node('bundle-review-retry').hidden,'a mismatched group can be reloaded without leaving the dialog');
+      node('bundle-review-retry').click();
+      assert(node('bundle-review-dialog').open);
+      await until(()=>node('bundle-review-select')?.disabled===false,'valid group can be selected');
+      assert(!node('bundle-review-reason'));
+      assert.equal(read('[...selected].join()'),source[2].id,'retry must not commit a new selection');
+      assert(node('bundle-review-title').textContent.includes(video?'影片整组核对':'照片配套文件核对'));
+      node('bundle-review-select').click();
+      await until(()=>!node('bundle-review-dialog').open&&!read('saving'),'selection committed');
+      assert.equal(read('[...selected].join()'),source.slice(0,2).map(item=>item.id).join());
+      assert.equal(node('kind').value,kind);
+      assert.equal(node('risk').value,'selected');
+      assert.equal(node('view-mode').value,video?'list':'wall');
+      assert.equal(read('page'),0);
+      assert(node('notice').textContent.includes('替换'));
+      assert.equal(attempts,video?4:3,'only movies need an edition recheck');
+      assert(!calls.some(call=>call.path.startsWith('api/operations/')||call.path==='api/organization'&&call.payload));
+      assert.deepEqual(errors,[]);
+    } finally {window.close();}
   }
 }
 
@@ -996,6 +1456,9 @@ async function verifyFolderTreeReuse() {
     assert.equal(run('visible.length'),1);
     assert(namesRead<100,'narrower search read '+namesRead+' names instead of the previous matches');
     assert.equal(reads,0,'search rebuilt unchanged folder tree');
+    namesRead=0;
+    change(dom.window,node('search'),' 样例-4999 ');
+    assert.equal(namesRead,0,'equivalent query must not re-read rows');
     change(dom.window,node('search'),'样例-499');
     assert.equal(run('visible.length'),11,'backspace restores prior matches');
     change(dom.window,node('search'),'样例-5000');
@@ -1020,6 +1483,16 @@ async function verifyFolderTreeReuse() {
     assert(cards().includes('已调整')&&!cards().includes('分类'),'same-size plan replacement must refresh folders');
     change(dom.window,mode,'source');
     assert(cards().includes('影片'));
+    // 空间统计可以跳转到前 1000 项以外的原目录。控件和实际结果必须保持一致。
+    run('data.items=generated.slice(0,1001).map((item,i)=>({...item,source_folder:"/generated/"+String(i).padStart(4,"0")}));buildFolders();resetListFilters();render()');
+    assert.equal(node('source-folder').options.length,1001);
+    run('storageFilter("folder","/generated/1000")');
+    assert.equal(node('source-folder').value,'/generated/1000');
+    assert.equal(run('visible.length'),1);
+    assert.equal(run('visible[0].id'),identifier(1001));
+    node('reset-filters').click();
+    assert.equal(node('source-folder').value,'');
+    assert.equal(node('source-folder').options.length,1001);
     assert.deepEqual(errors,[]);
   } finally {dom.window.close();}
 }
@@ -1224,11 +1697,18 @@ async function verifyBatchFolderReviewContext() {
     dom.window.eval('selected=new Set(data.items.slice(0,200).map(item=>item.id));render()');
     change(dom.window,document.querySelector('[aria-label="按用户名筛选"]'),'unassigned');
     assert.equal(dom.window.eval('visible.length'),0);
+    assert.equal(node('batch-folder').textContent,'批量调整分类目录');
     node('batch-folder').click();
     assert(node('batch-folder-dialog').open);
     change(dom.window,node('batch-folder-input'),'照片/重新核对');
     node('batch-folder-preview').click();
     await until(()=>!node('batch-folder-save').disabled,'200-file directory preview ready');
+    change(dom.window,node('batch-folder-input'),'照片/新目录');
+    assert(node('batch-folder-save').disabled && !node('batch-folder-items').children.length);
+    node('batch-folder-save').click();
+    assert(!calls.some(call=>call.payload?.action==='folder-apply'));
+    node('batch-folder-preview').click();
+    await until(()=>!node('batch-folder-save').disabled,'edited directory preview ready');
     node('batch-folder-save').click();
     await until(()=>!node('batch-folder-dialog').open,'directory plan saved');
     assert.equal(dom.window.eval('selected.size'),200);
@@ -1242,42 +1722,81 @@ async function verifyBatchFolderReviewContext() {
 
 
 async function verifyBatchFolderPendingControls() {
-  const source=items.map((item,index)=>({...item,kind:index%2?'视频':'照片'}));
+  const source=items.map((item,index)=>({...item,kind:index%2?'视频':'照片',
+    suggested_path:index ? item.suggested_path : item.name}));
   const ui=fixture(organize,'organize.html',[],source);
   const {dom,calls,errors,folderRequests}=ui,{document}=dom.window;
   const node=id=>get(document,id);
-  const locked=()=>['input','preview','save','cancel'].forEach(suffix=>assert(node('batch-folder-'+suffix).disabled, suffix+' must wait'));
+  const locked=()=>['input','preview','save'].forEach(suffix=>assert(node('batch-folder-'+suffix).disabled, suffix+' must wait'));
   try {
     await until(()=>dom.window.eval('!!data&&!saving&&!operating'),'mixed media ready');
+    dom.window.eval('selected=new Set([data.items[0].id]);render()');
+    node('batch-folder').click();
+    assert.equal(node('batch-folder-input').value,'');
+    assert(node('batch-folder-preview').disabled, 'the root label is not a valid prefilled folder');
+    node('batch-folder-cancel').click();
     dom.window.eval('selected=new Set(data.items.slice(0,200).map(item=>item.id));render()');
     node('batch-folder').click();change(dom.window,node('batch-folder-input'),'核对/混合媒体');
     ui.deferFolders();node('batch-folder-preview').click();locked();
     assert(node('batch-folder-preview').textContent.includes('正在核对'));
-    node('batch-folder-preview').click();node('batch-folder-cancel').click();
+    node('batch-folder-preview').click();
     assert.equal(folderRequests.length,1);assert(node('batch-folder-dialog').open);
-    const escape=new dom.window.Event('cancel',{cancelable:true});node('batch-folder-dialog').dispatchEvent(escape);assert(escape.defaultPrevented);
+    assert.equal(node('batch-folder-cancel').textContent,'停止等待');
+    node('batch-folder-cancel').click();
+    const stopped=folderRequests.shift();
+    assert(stopped.signal.aborted);
+    assert(!dom.window.eval('saving') && node('batch-folder-dialog').open);
+    assert.equal(node('batch-folder-input').value,'核对/混合媒体');
+    assert.equal(dom.window.eval('selected.size'),200);
+    node('batch-folder-preview').click();
+    const escape=new dom.window.Event('cancel',{cancelable:true});
+    node('batch-folder-dialog').dispatchEvent(escape);assert(escape.defaultPrevented);
+    const escaped=folderRequests.shift();
+    assert(escaped.signal.aborted && !node('batch-folder-preview').disabled);
+    node('batch-folder-preview').click();
+    // 模拟网络层不理会取消，旧请求的成功与失败都不能改变新请求。
+    stopped.resolve({items:[],changed_count:1});escaped.reject(Error('旧请求'));
+    await pause(0);locked();
+    assert(!node('batch-folder-error').textContent);
+    assert(node('batch-folder-summary').textContent.includes('正在核对'));
     folderRequests[0].reject(Error('核对暂时失败'));
     await until(()=>!node('batch-folder-preview').disabled,'preview failure unlocks controls');
     assert(!node('batch-folder-input').disabled&&!node('batch-folder-cancel').disabled);
     assert.equal(dom.window.eval('selected.size'),200);assert(node('batch-folder-save').disabled);
     assert.equal(node('batch-folder-input').value,'核对/混合媒体');
     node('batch-folder-preview').click();
-    folderRequests[1].resolve({folder:'核对/混合媒体',revision:'r',changed_count:200,reset_count:200,items:source.slice(0,200).map(item=>({path:item.path,before:item.suggested_path,after:'核对/混合媒体/'+item.name,changed:true}))});
+    folderRequests[1].resolve({folder:'核对/混合媒体',revision:'r',changed_count:200,reset_count:200,items:source.slice(0,200).map(item=>({id:item.id,path:item.path,before:item.suggested_path,after:'核对/混合媒体/'+item.name,changed:true}))});
     await until(()=>!node('batch-folder-save').disabled,'explicit retry ready');node('batch-folder-save').click();locked();
     assert(node('batch-folder-save').textContent.includes('正在保存'));
+    assert(node('batch-folder-cancel').disabled);
+    const saveEscape=new dom.window.Event('cancel',{cancelable:true});
+    node('batch-folder-dialog').dispatchEvent(saveEscape);assert(saveEscape.defaultPrevented);
     node('batch-folder-save').click();node('batch-folder-cancel').click();assert.equal(folderRequests.length,3);
     folderRequests[2].reject(Error('计划已变化'));
     await until(()=>!node('batch-folder-cancel').disabled,'save failure unlocks controls');
     assert(node('batch-folder-save').disabled);assert.equal(dom.window.eval('selected.size'),200);
     assert(node('batch-folder-error').textContent.includes('计划已变化'));
+    node('batch-folder-preview').click();
+    dom.window.eval('handledTrash.add(data.items[0].path);render()');
+    folderRequests[3].resolve({folder:'核对/混合媒体',revision:'r2',changed_count:200,reset_count:200,
+      items:source.slice(0,200).map(item=>({...item,before:item.suggested_path,after:'核对/混合媒体/'+item.name,changed:true}))});
+    await until(()=>node('batch-folder-cancel').textContent==='取消','late response after selection changed');
+    assert(node('batch-folder-error').textContent.includes('文件已变化'));
+    assert(folderRequests[3].signal.aborted);
+    await pause(0);
+    assert(node('batch-folder-save').disabled);
+    node('batch-folder-save').click();
+    assert.equal(folderRequests.length,4,'stale batch must not be saved');
+    assert.equal(dom.window.eval('selected.size'),199);
     node('batch-folder-cancel').click();assert(!node('batch-folder-dialog').open);
+    assert(!node('batch-folder-items'),'release the closed preview');
     assert.equal(calls.filter(call=>call.path==='api/operations/start').length,0);assert.deepEqual(errors,[]);
   } finally {dom.window.close();}
 }
 
 async function verifyOperationRecovery() {
-  const planned = items.map(item => ({...item, target:item.path + '.copy'}));
-  const job = {id:'c'.repeat(24), mode:'copy', total:201, status:'cancelled', planned_items:planned,
+  const planned = items.slice(0,200).map(item => ({...item, target:item.path + '.copy'}));
+  const job = {id:'c'.repeat(24), mode:'copy', total:planned.length, status:'cancelled', planned_items:planned,
     items:[{...planned[0], status:'cancelled'}]};
   const ui = fixture(organize, 'organize.html', [job]);
   const {dom, calls, errors, remainingRequests} = ui, {document} = dom.window;
@@ -1308,39 +1827,41 @@ async function verifyOperationRecovery() {
     change(dom.window,owner,'unassigned');
     assert.equal(dom.window.eval('visible.length'),0,'old owner filter restricts recovery list');
     recover.click();
-    const skipped = Array.from({length:201}, (_, index) => ({path:'/generated/跳过-' + index + '.mp4', reason:'请核对磁盘状态'}));
-    const advice = {mode:job.mode, ids:items.slice(1,3).map(item => item.id), skipped, message:'已完成项保留。'};
+    const skipped = planned.map(({path}) => ({path,reason:'请核对磁盘状态'}));
+    const advice = {mode:job.mode, ids:items.slice(1,3).map(item => item.id),
+      skipped:[skipped[0],...skipped.slice(3)], message:'已完成项保留。'};
     remainingRequests[1].resolve(advice);
     await until(() => !recover.disabled, 'recovery result returns');
     assert.equal(selectedIds(), JSON.stringify(advice.ids));
     assert.equal(dom.window.eval('visible.length'),2,'recovered picks are visible across owner filters');
     const result = document.querySelector('#operations [role="status"]');
-    assert(result.textContent.includes('已勾选 2 项，跳过 201 项'));
+    assert(result.textContent.includes('已勾选 2 项，跳过 198 项'));
     assert.equal(result.querySelectorAll('p.path').length, 50, 'skip reasons render one page');
     const details = result.querySelector('details'); details.open = true;
-    for (let page = 1; page < 5; page++) button('下一页跳过原因').click();
-    assert(result.textContent.includes('/generated/跳过-200.mp4'));
-    assert.equal(result.querySelectorAll('p.path').length, 1);
+    for (let page = 1; page < 4; page++) button('下一页跳过原因').click();
+    assert(result.textContent.includes(planned[199].path));
+    assert.equal(result.querySelectorAll('p.path').length, 48);
     assert(button('下一页跳过原因').disabled);
     await refresh();
     assert.equal(result.querySelector('details'), details);
     assert(details.open, 'refresh retains expanded reasons');
-    assert(result.textContent.includes('第 5/5 页'));
+    assert(result.textContent.includes('第 4/4 页'));
 
     const before = selectedIds();
     change(dom.window,owner,'unassigned');
     recover.click();
-    remainingRequests[2].resolve({...advice, ids:[]});
+    remainingRequests[2].resolve({...advice, ids:[], skipped});
     await until(() => !recover.disabled, 'empty recovery result returns');
     assert.equal(selectedIds(), before, 'all skipped must keep existing picks');
     assert.equal(dom.window.eval('visible.length'),0,'all skipped must preserve owner filter');
     assert(result.textContent.includes('已保留当前勾选'));
-    assert(result.textContent.includes('第 1/5 页'));
+    assert(result.textContent.includes('第 1/4 页'));
     assert.equal(result.querySelectorAll('p.path').length,50);
 
     recover.click();
     await refresh([]);
-    remainingRequests[3].resolve({...advice, ids:[items[10].id]});
+    assert(!dom.window.eval('saving')&&remainingRequests[3].signal.aborted,'removed job must release the waiting screen');
+    remainingRequests[3].resolve({...advice, ids:[items[10].id], skipped:skipped.filter((_,i)=>i!==10)});
     await pause(20);
     assert.equal(selectedIds(), before, 'removed history response cannot replace selection');
     assert.equal(document.querySelectorAll('#operations .operation').length, 0);
@@ -1349,9 +1870,28 @@ async function verifyOperationRecovery() {
     recoveryButton().click();
     const other = {...job, id:'d'.repeat(24), status:'running'};
     await refresh([job, other]);
-    remainingRequests[4].resolve({...advice, ids:[items[11].id]});
+    assert(remainingRequests[4].signal.aborted,'new job invalidates a pending review');
+    remainingRequests[4].resolve({...advice, ids:[items[11].id], skipped:skipped.filter((_,i)=>i!==11)});
     await pause(20);
     assert.equal(selectedIds(), before, 'new active operation blocks stale recovery selection');
+    await refresh([job]);
+    const picks=items.slice(0,104).map(item=>item.id);
+    dom.window.eval('wallUsers.reset();selected=new Set(data.items.slice(0,104).map(item=>item.id));page=2;render()');
+    recoveryButton().click();
+    button('取消等待').click();
+    await until(()=>recoveryButton()?.disabled===false,'cancel unlocks before the server replies');
+    assert(remainingRequests[5].signal.aborted);
+    assert.equal(selectedIds(),JSON.stringify(picks));
+    assert.equal(dom.window.eval('page'),2);
+    assert(document.querySelector('#operations [role="status"]').textContent.includes('已取消等待'));
+    recoveryButton().click();
+    remainingRequests[5].resolve(advice);
+    await pause(20);
+    assert(dom.window.eval('saving'),'late reply must not release the retry lock');
+    assert.equal(selectedIds(),JSON.stringify(picks));
+    remainingRequests[6].resolve({mode:'copy',ids:planned.map(row=>row.id),skipped:[]});
+    await until(()=>recoveryButton()?.disabled===false,'200-file retry finished');
+    assert.equal(selectedIds(),JSON.stringify(planned.map(row=>row.id)));
     assert.equal(calls.filter(call => call.path === 'api/operations/start').length, 0);
     assert.deepEqual(errors, []);
   } finally {
@@ -1359,7 +1899,7 @@ async function verifyOperationRecovery() {
   }
 }
 
-(async () => { await verifyDuplicates(); await verifyCancelledDuplicateReview(); await verifyWorkspace(); await verifyOperationProgress(); await verifyOperationRecovery(); await verifyBatchFolderReviewContext(); await verifyBatchFolderPendingControls(); await verifyPhotoViewerFallback(); await verifyPhotoViewerActions(); await verifySharedOriginalOpen(); await verifySharedVideoOpen(); await verifyBrowseSelectionScope(); await verifyWorkspaceBatchLimits(); await verifyWorkspaceSelectionScale(); await verifyFolderTreeReuse(); await verifyBasketControls(); await verifyWallUserControls(); await verifyLargeConfirmation(); await verifyExternalBatchConfirmation(); await verifyCancellablePreviewWait(); await verifyPendingSubmission(); await verifyResultNavigation(); await verifyOrganizedCopyCards(); })().catch(error => {
+(async () => { await verifyCrossPageReviewConflict(); await verifyQuickSettings(); await verifyTargetEditor(); await verifyDuplicates(); await verifyCancelledDuplicateReview(); await verifyWorkspace(); await verifyOperationProgress(); await verifyOperationRecovery(); await verifyBatchFolderReviewContext(); await verifyBatchFolderPendingControls(); await verifyPhotoViewerFallback(); await verifyPhotoViewerActions(); await verifySharedOriginalOpen(); await verifySharedVideoOpen(); await verifyFilterTransitions();await verifyBrowseSelectionScope(); await verifyWorkspaceBatchLimits(); await verifyWorkspaceSelectionScale(); await verifyFolderTreeReuse(); await verifyBundleReviewFlow(); await verifyBasketControls(); await verifyWallUserControls(); await verifyLargeConfirmation(); await verifyExternalBatchConfirmation(); await verifyCancellablePreviewWait(); await verifyPendingSubmission(); await verifyResultNavigation(); await verifyOrganizedCopyCards(); })().catch(error => {
   console.error(error);
   process.exitCode = 1;
 });

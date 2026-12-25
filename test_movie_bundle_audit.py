@@ -132,7 +132,7 @@ class MovieBundleAuditTests(unittest.TestCase):
         headers, _ = request(server, prefix + 'api/movie-bundles/unknown')
         self.assertIn('400', headers)
         _, body = request(server, prefix + 'organize.html')
-        self.assertIn('影片整组核对'.encode(), body)
+        self.assertIn(b'mountBundleReview', body)
 
     def movie_ui(self):
         return self.ui_fixture() + r"""
@@ -142,7 +142,7 @@ Object.assign(audit,{media_kind:'视频',media_ids:['jpg','raw'],title:'样例�
 
     def test_shared_interface_selects_only_edition_videos_and_never_saves_or_copies(self):
         self.node(self.movie_ui() + r"""
-(async()=>{await scope.openBundleReview(items[0]);if(!apiCalls[0].includes('api/movie-bundles/'))throw Error('wrong endpoint');if(!JSON.stringify($('bundle-review-items').children).includes('下列附件分类计划仅用于独立处理'))throw Error('lost attachment target distinction');if(!$('bundle-review-title').textContent.includes('1080p')||!JSON.stringify($('bundle-review-items').children).includes('缺少不表示影片损坏'))throw Error('lost edition or missing warning');await $('bundle-review-select').onclick();if([...scope.selected].join(',')!=='jpg,raw'||items[0].state!=='include'||items[1].state!=='pending'||planReads!==1||apiCalls.length!==2)throw Error('wrong selection or saved plan');if($('kind').value!=='视频'||$('view-mode').value!=='list'||$('risk').value!=='selected'||$('bundle-review-dialog').open)throw Error('edition not visible');})().catch(e=>{console.error(e);process.exitCode=1;});
+(async()=>{await scope.openBundleReview(items[0]);if(!apiCalls[0].includes('api/movie-bundles/'))throw Error('wrong endpoint');if(!JSON.stringify($('bundle-review-items').children).includes('下列附件分类计划仅用于独立处理'))throw Error('lost attachment target distinction');if(!$('bundle-review-title').textContent.includes('1080p')||!JSON.stringify($('bundle-review-items').children).includes('缺少不表示影片损坏'))throw Error('lost edition or missing warning');await $('bundle-review-select').onclick();if([...scope.selected].join(',')!=='jpg,raw'||items[0].state!=='include'||items[1].state!=='pending'||planReads!==1||apiCalls.length!==2)throw Error('wrong selection or saved plan');if(scope.selectionKind!=='视频'||$('bundle-review-dialog').open)throw Error('wrong edition selection');})().catch(e=>{console.error(e);process.exitCode=1;});
 """)
 
     def test_group_revision_members_or_edition_change_keeps_old_selection(self):
@@ -150,31 +150,49 @@ Object.assign(audit,{media_kind:'视频',media_ids:['jpg','raw'],title:'样例�
 (async()=>{for(const change of [{grouping_revision:'changed'},{media_ids:['jpg']},{group_key:'other'}]){scope.api=async()=>audit;await scope.openBundleReview(items[0]);scope.api=async()=>({...audit,...change});await $('bundle-review-select').onclick();if([...scope.selected].join(',')!=='mov'||scope.saving||$('bundle-review-error').hidden||!$('bundle-review-error').textContent.includes('分组已变化'))throw Error('stale review selected media');}if(planReads)throw Error('changed grouping read plan');})().catch(e=>{console.error(e);process.exitCode=1;});
 """)
 
+    def test_changed_path_with_same_edition_must_be_reviewed_again(self):
+        self.node(self.movie_ui() + r"""
+(async()=>{
+  await scope.openBundleReview(items[0]);
+  scope.api=async()=>({...audit,items:[audit.items[0],{...audit.items[1],path:'/generated/replaced.mp4'}]});
+  await $('bundle-review-select').onclick();
+  if(planReads||scope.saving||[...scope.selected].join()!=='mov')throw Error('changed path was accepted');
+  if(!$('bundle-review-select').disabled||$('bundle-review-retry').hidden)throw Error('stale edition still selectable');
+  scope.api=async()=>audit;
+  await $('bundle-review-retry').onclick();
+  if(planReads||$('bundle-review-select').disabled||!$('bundle-review-error').hidden)throw Error('reread did not recover');
+  await $('bundle-review-select').onclick();
+  if(planReads!==1||[...scope.selected].join()!=='jpg,raw')throw Error('valid edition not selected');
+})().catch(e=>{console.error(e);process.exitCode=1;});
+""")
+
     def test_cancel_or_failure_during_movie_recheck_preserves_selection_and_releases_controls(self):
         self.node(self.movie_ui() + r"""
-(async()=>{await scope.openBundleReview(items[0]);scope.api=async()=>{throw Error('unavailable');};await $('bundle-review-select').onclick();if([...scope.selected].join(',')!=='mov'||scope.saving||$('bundle-review-error').hidden)throw Error('failed recheck lost selection');scope.api=async()=>audit;await scope.openBundleReview(items[0]);let resolve;scope.api=()=>new Promise(done=>resolve=done);const selection=$('bundle-review-select').onclick();$('bundle-review-close').onclick();resolve(audit);await selection;if([...scope.selected].join(',')!=='mov'||scope.saving||scope.bundleReviewInfo||planReads)throw Error('cancelled recheck selected media');})().catch(e=>{console.error(e);process.exitCode=1;});
+(async()=>{await scope.openBundleReview(items[0]);scope.api=async()=>{throw Error('unavailable');};await $('bundle-review-select').onclick();if([...scope.selected].join(',')!=='mov'||scope.saving||$('bundle-review-error').hidden)throw Error('failed recheck lost selection');scope.api=async()=>audit;await scope.openBundleReview(items[0]);let resolve;scope.api=()=>new Promise(done=>resolve=done);const selection=$('bundle-review-select').onclick();$('bundle-review-close').onclick();resolve(audit);await selection;if([...scope.selected].join(',')!=='mov'||scope.saving||$('bundle-review-dialog').open||planReads)throw Error('cancelled recheck selected media');})().catch(e=>{console.error(e);process.exitCode=1;});
 """)
 
     def test_closing_slow_group_check_unlocks_immediately_and_late_result_cannot_unlock_retry(self):
         self.node(self.movie_ui() + r"""
 (async()=>{
-  const button=$('bundle-review-select'),close=$('bundle-review-close');
+  const select = () => $('bundle-review-select').onclick();
+  const close = () => $('bundle-review-close').onclick();
   await scope.openBundleReview(items[0]);
   let finishOld,finishNew;
   scope.api=()=>new Promise(done=>finishOld=done);
-  const first=button.onclick();
-  close.onclick();
+  const first=select();
+  close();
   if(scope.saving)throw Error('closing a slow group check kept the workspace locked');
   scope.api=async()=>audit;
   await scope.openBundleReview(items[1]);
   scope.request=()=>new Promise(done=>finishNew=done);
-  const second=button.onclick();
+  const second=select();
   await Promise.resolve();
   finishOld(audit);
   await first;
+  const button=$('bundle-review-select');
   if(!scope.saving||!button.disabled||!button.textContent.includes('核对中'))
     throw Error('late video check released the retry lock');
-  close.onclick();
+  close();
   if(scope.saving)throw Error('closing a slow plan read kept the workspace locked');
   finishNew({items});
   await second;

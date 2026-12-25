@@ -27,10 +27,71 @@
 | --- | --- | --- |
 | 启动页 `dashboard.html` | 扫描目录选择、扫描进度与记录、长期资料库卡片和目录、备份与恢复 | 导航与历史、扫描提交与选项、自动更新设置 |
 | 媒体中心 `center.html` | 媒体卡片、详情、相册与目录卡片、标签、重复与相似核对、共用弹窗 | 筛选和导航控件、合集表单、目录设置、批次入口 |
-| 整理与照片 `organize.html`、`photos.html` | 表格、照片墙、目录、检查清单、精确分组、空间统计、操作记录卡片（进度、筛选分页、安全停止与未处理项核对）、照片大图与并排对比、候选篮与用户名工具栏、操作确认清单与提交控件、整理结果目录、路径与媒体卡片 | 主筛选与批量操作工具栏、分类目录和配套核对表单、整理设置 |
+| 整理与照片 `organize.html`、`photos.html` | 主筛选、批量操作工具栏和表头勾选框、表格、照片墙、目录、检查清单、精确分组、空间统计、操作记录卡片（进度、筛选分页、安全停止与未处理项核对）、照片大图与并排对比、照片和影片整组核对、批量调整分类目录、候选篮与用户名工具栏、操作确认清单与提交控件、整理结果目录、路径与媒体卡片、单项路径编辑、整理设置和批量分类修正 | 整理结果筛选和分页、手动复制目标选择、刷新和导出 |
 | 用户分类 `users.html` | 用户管理、归属、批量分类预览和确认 | — |
 | 扫描报告 `report.html` | 可离线使用的分类建议、通过本机服务使用的共享弹窗 | 旧报告的聚焦、相似候选分页、行内操作入口 |
 | 影片海报墙 `library.html` | 通过本机服务使用的共享弹窗、用户名工具栏 | 海报墙、搜索和筛选、影片详情与分组编辑 |
+
+### 从筛选和勾选学习 React 状态管理
+
+[筛选区和批量工具栏](frontend/workspace-controls.jsx) 把搜索草稿和已应用的搜索词分开。中文输入法还在选词时，只有输入框需要更新。选词完成后，[页面逻辑](management.js) 的 `changeBrowseFilter` 判断匹配范围有没有变化。只改大小写或首尾空格时，更新输入框即可。目录跳转、候选篮和操作记录恢复也使用同一份 `browse` 状态。
+
+查看 `selectionState` 时，先区分本页可选文件与跨页勾选。前者决定表头全选和半选状态，后者决定总大小、复制和删除等按钮是否可用。按钮状态只提供交互提示，文件身份、预览和确认仍由原有操作流程校验。
+
+在 [页面测试](frontend/workspace-test.cjs) 中对照 `verifyFilterTransitions` 与 `verifyWorkspaceBatchLimits`。前者验证跨页勾选 100 项后取消输入仍保留勾选，后者验证 201 项退回 200 项时哪些操作重新可用。修改组件后运行 `npm run build:ui`，再运行 `python -m unittest test_compact_browsing test_library_server.ReportServerTests.test_react_workspaces_keep_duplicate_and_cleanup_workflows`。
+
+### 从修改一条路径学习版本校验
+
+点击“调整分类位置”后，[编辑弹窗](frontend/target-editor.jsx) 记住打开时的计划版本。[页面](organization.html) 的 `changeTarget` 连同版本一起提交路径。[整理计划](organization_plan.py) 的 `set_target` 在锁内检查版本、同名和目录冲突，成功后才返回新清单。对照 `set_states`，只改核对状态时，锁内可以复用同一份路径检查结果。修改路径时，必须按新目标重新检查全部冲突。
+
+练习时先读 [页面测试](frontend/workspace-test.cjs) 的 `verifyTargetEditor` 和 `verifyQuickSettings`。试着把设置响应推迟到用户输入之后，观察 [整理设置](frontend/quick-settings.jsx) 如何保留目标目录和分批范围。运行 `python -m unittest test_organization_plan test_library_server.ReportServerTests.test_organization_target_edit_api_validates_persists_and_restores test_library_server.ReportServerTests.test_react_workspaces_keep_duplicate_and_cleanup_workflows` 验证过期提交和跨页勾选。
+
+### 跨窗口保存与冲突恢复
+
+在 [整理页](organization.html) 的 `save` 中，勾选标识和 `revision` 一起提交。[本机服务](library_server.py) 要求批量核对状态及单项路径写入携带有效的计划版本。[计划层](organization_plan.py) 在锁内比对版本，再写入核对状态。批量核对冲突时，HTTP 409 直接返回同一时刻的清单，页面通过 [unchangedReviewIds](management_browse.js) 保留身份、目标和核对状态一致的勾选。页面不会自动补交。
+
+运行 `python -m unittest test_library_server.ReportServerTests.test_stale_review_never_includes_a_target_edited_in_another_window test_library_server.ReportServerTests.test_react_workspaces_keep_duplicate_and_cleanup_workflows`。对照 [verifyCrossPageReviewConflict](frontend/workspace-test.cjs)，检查 104 项中跨页变动 3 项后，重试请求只带剩下的 101 项及新版本。
+
+### 从“勾选本组”学习一次完整的界面交互
+
+1. 从 [媒体卡片](frontend/workspace-media.jsx) 的 `actions.bundle(item)` 进入 [页面适配代码](management.js) 的 `openBundleReview`。首次打开时挂载弹窗，后续复用。页面持有跨页勾选、当前清单和文件操作状态。
+2. 读 [控制器](frontend/bundle-review-controller.js) 的 `open`、`select`、`dismiss`。每次打开会创建独立的核对对象。关闭后即使上次请求才返回，也不能改动新弹窗的勾选或解除新请求的等待状态。
+3. 看 [React 组件](frontend/bundle-review.jsx) 如何把等待、失败、重试和不可勾选的原因显示出来。界面用 `audit.items` 展示媒体和附件，用 `photo_ids` 或 `media_ids` 确定可勾选的媒体。整组核对只改变选择，不能代替后续的文件操作预览和确认。
+4. 回到 `checkMembers` 和 `applyBundleSelection`。勾选前要重新读取计划，影片还要重新核对版本与分段。读取期间其他窗口可能调整计划，只有全部媒体仍与展示的路径、文件标识和当前操作记录一致，页面才会替换整批勾选。
+
+**动手验证**　修改 JSX 后运行 `npm run build:ui`。用项目虚拟环境执行下面的命令，先读两个核对测试，再看 [完整页面测试](frontend/workspace-test.cjs) 的 `verifyBundleReviewFlow`。
+
+```sh
+python -m unittest test_photo_bundle_audit test_movie_bundle_audit test_library_server.ReportServerTests.test_react_workspaces_keep_duplicate_and_cleanup_workflows
+```
+
+尝试在 `test_wrong_anchor_or_undisclosed_member_cannot_replace_selection` 的模拟响应中增加一种异常，例如将照片组的媒体类型改为视频。预期按钮禁用、显示原因、原勾选保留，且不会请求写入。
+
+### 从批量调整目录理解取消与重试
+
+在 [批量目录弹窗](frontend/batch-folder.jsx) 中对照 `check` 和 `save`。只读预览只更新弹窗，核对时复用 [页面索引](management_browse.js)，无需重新筛选整份报告。点击“停止等待”会中止浏览器请求，服务端可能仍在完成只读计算。返回时还要比较请求对象，避免旧响应覆盖新预览或提前解锁。
+
+保存会写入分类计划。先核对当前勾选，再由 [计划服务](organization_plan.py) 的 `apply_folder` 在锁内复查版本和冲突。提交后不能用取消等待来推断保存失败。失败时保留目录输入，必须重新预览。
+
+运行 `node frontend/batch-folder-test.cjs` 可验证 104 个文件的版本冲突与重试。再看 [页面回归](frontend/workspace-test.cjs) 中的 `verifyBatchFolderPendingControls` 和 `verifyWorkspaceSelectionScale`，分别检查 200 项混合媒体与 5 万行报告。后者统计页面读取的报告行数，不衡量磁盘速度。
+
+### 精确重复预览与主清单的勾选范围
+
+从 [分组组件](frontend/duplicate-review.jsx) 进入 [分组预览](duplicate_review.js)，检查保留项与副本是否仍在当前媒体映射中。再看 [确认流程](management.js) 的 `previewOperation` 和 `submitExecution`。本组副本单独发给预览接口，确认时只提交服务端令牌。收到有效操作编号后，才从主清单勾选中移除本组成员，包括保留项，以免下次批量清理又选中它。
+
+运行 `python -m unittest test_preview_wait` 检查取消、迟到响应与连续提交。对照 [页面回归](frontend/workspace-test.cjs) 的 `verifyCancelledDuplicateReview`，核对 104 项跨页选择在取消 200 个副本的预览后是否仍留在第三页。
+
+### 大清单的进度刷新
+
+从 [操作记录](management.js) 的 `refreshOperations` 和 [候选篮](storage_cleanup.js) 的 `refreshBasket` 进入 [整理页](organization.html) 的 `render('activity')`。清单和筛选条件保持不变时，`activityKeepsRows` 只核对当前筛选依赖的成功路径，路径数相同也要比较成员。复用列表仍会更新当前页的按钮与文件标记。勾选和候选篮视图按 ID 索引重新取行。
+
+运行 `python -m unittest test_library_server.ReportServerTests.test_react_workspaces_keep_duplicate_and_cleanup_workflows`。对照 `verifyWorkspaceSelectionScale` 的行读取计数和 `verifyActivityFilters` 的跨窗口预览失效测试。前者衡量页面重复遍历，不能用于推算磁盘传输速度。
+
+### 停止后的只读核对
+
+从 [操作卡片](frontend/operation-card.jsx) 跟到 [reviewRemaining](management.js)。等待时可取消，返回时由 `matchesRecovery` 根据当前批次、媒体索引和处理记录检查每个文件。只有核对通过且存在未处理项时才替换勾选。取消等待与停止文件操作使用独立的入口。
+
+[remaining](file_operations.py) 检查历史记录后，使用 [review_ids_for_paths](organization_plan.py) 按路径取回本批次标识。每次仍重读计划并验证已纳入项的目标冲突，无需生成整份目录统计。运行 `python -m unittest test_operation_progress test_file_operations` 可检查跨页勾选保护、计划冲突及重试。
 
 ## 每次功能改动的验证
 

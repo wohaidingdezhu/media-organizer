@@ -1,4 +1,5 @@
 import React, {useRef, useState} from 'react';
+import {flushSync} from 'react-dom';
 import {createRoot} from 'react-dom/client';
 
 function MediaActions({item, state, actions, wall}) {
@@ -96,7 +97,7 @@ function MediaRow({item, state, actions}) {
           调整分类位置
         </button>
         {item.target_edited && <button type="button" disabled={state.busy} aria-label={'恢复扫描建议 ' + item.name}
-          onClick={() => actions.reset(item.id)}>恢复扫描建议</button>}
+          onClick={() => actions.reset(item)}>恢复扫描建议</button>}
       </div>
     </td>
     <td><span className={'badge status-' + item.state}>{state.names[item.state] || item.state}</span></td>
@@ -106,12 +107,20 @@ function MediaRow({item, state, actions}) {
 export function mountWorkspaceMedia({table, wall}, actions) {
   const tableRoot = createRoot(table);
   const wallRoot = createRoot(wall);
-  return (items, state, showWall) => {
+  function draw(items, state, showWall) {
     tableRoot.render(showWall ? null : items.length
       ? items.map(item => <MediaRow key={item.id} item={item} state={state} actions={actions} />)
       : <tr><td className="empty" colSpan={4}>没有符合条件的文件。可切换核对状态或调整筛选。</td></tr>);
     wallRoot.render(!showWall ? null : items.length
       ? items.map(item => <PhotoCard key={item.id} item={item} state={state} actions={actions} />)
       : <p className="empty">没有符合条件的照片。</p>);
+  }
+  let revision;
+  return (items, state, showWall) => {
+    // 只有计划换版时同步提交当前页，确保弹窗关闭前行按钮与新路径一起更新。
+    const changed = revision !== undefined && revision !== state.revision;
+    revision = state.revision;
+    if (changed) flushSync(() => draw(items, state, showWall));
+    else draw(items, state, showWall);
   };
 }

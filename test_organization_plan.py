@@ -8,6 +8,7 @@ import stat
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 
 from organization_plan import MAX_UPDATE_IDS, OrganizationPlan, STATE_FILE
 
@@ -30,6 +31,24 @@ class OrganizationPlanTests(unittest.TestCase):
 
     def plan(self, document=None):
         return OrganizationPlan(self.directory, document or self.document)
+
+    def test_cross_page_review_reuses_only_current_validated_targets(self):
+        plan = self.plan({"files": [{"path": f"/generated/{i}.jpg", "suggested_path": f"照片/{i}.jpg"}
+                                   for i in range(500)]})
+        ids = [item["id"] for item in plan.snapshot()["items"][:200]]
+        plan.set_states(ids[:104], "include")
+        with patch.object(plan, "_effective_items", wraps=plan._effective_items) as resolve:
+            self.assertEqual(plan.set_states(ids, "include")["counts"]["include"], 200)
+            self.assertEqual(resolve.call_count, 1)
+            self.assertEqual(plan.snapshot()["counts"]["include"], 200)
+            self.assertEqual(resolve.call_count, 2)
+            preview = plan.preview_folder(ids, "新目录")
+            resolve.reset_mock()
+            changed = plan.apply_folder(ids, "新目录", preview["revision"])
+            self.assertEqual(resolve.call_count, 2)  # 保存前校验旧计划，再检查新目录
+            self.assertEqual(changed["counts"]["pending"], 500)
+            self.assertEqual(changed["items"][199]["suggested_path"], "新目录/199.jpg")
+            self.assertEqual(plan.snapshot(), changed)
 
     def test_initial_snapshot_is_read_only_and_groups_target_folders(self):
         snapshot = self.plan().snapshot()

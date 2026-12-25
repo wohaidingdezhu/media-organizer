@@ -124,6 +124,23 @@ class OperationTests(unittest.TestCase):
         other = self.recorded_job(2)
         self.assertEqual(self.ops.remaining(other['id'])['ids'], [])
 
+    def test_remaining_reads_only_requested_report_ids_and_still_checks_the_saved_plan(self):
+        job = self.recorded_job(mode='trash')
+        self.plan.set_states(self.ids, 'pending')
+        with mock.patch.object(self.plan, '_effective_items', side_effect=AssertionError('rebuilt all targets')), \
+             mock.patch.object(self.media, 'validate', side_effect=AssertionError('opened original')):
+            self.assertEqual(self.ops.remaining(job['id'])['ids'], self.ids)
+
+        self.plan.set_states(self.ids, 'include')
+        with mock.patch.object(self.plan, '_snapshot', side_effect=AssertionError('rebuilt folder totals')):
+            self.assertEqual(self.ops.remaining(job['id'])['ids'], self.ids)
+        saved = self.report / operations.STATE_FILE
+        invalid = json.loads(saved.read_text(encoding='utf-8'))
+        invalid['targets'] = {self.ids[1]: self.records[0]['suggested_path']}
+        saved.write_text(json.dumps(invalid), encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, '冲突'):
+            self.ops.remaining(job['id'])
+
     def test_remaining_refuses_broken_inventory_or_unreadable_history(self):
         job = self.recorded_job()
         broken = self.recorded_job(2, status='stopped')
@@ -174,6 +191,115 @@ class OperationTests(unittest.TestCase):
         with self.assertRaises(OSError):
             self.ops.preview('copy', self.ids[:1], str(self.destination))
         self.assertEqual(list(other.iterdir()), [])
+
+    def test_copy_preview_and_confirmation_list_each_shared_target_folder_once_per_check(self):
+        records = []
+        for number in range(200):
+            video = number % 2
+            path = self.source / f'样例-{number}.{"mp4" if video else "jpg"}'
+            path.write_bytes(bytes([number]))
+            info = path.stat()
+            records.append(dict(path=str(path), kind='视频' if video else '照片', bytes=1,
+                                mtime=info.st_mtime, source_signature=file_signature(info),
+                                suggested_path=f'2026/12/{path.name}'))
+        document = dict(self.document, files=records)
+        report = self.root / 'many-copies'
+        report.mkdir()
+        plan = OrganizationPlan(report, document)
+        ids = [media_id(record['path']) for record in records]
+        plan.set_states(ids, 'include')
+        ops = operations.FileOperations(report, MediaActions(document), lambda: plan)
+        folder = self.destination / '2026' / '12'
+        folder.mkdir(parents=True)
+        (folder / 'existing.jpg').write_bytes(b'keep')
+        with mock.patch.object(operations.os, 'listdir', wraps=operations.os.listdir) as listing:
+            preview = ops.preview('copy', ids, str(self.destination))
+            self.assertEqual([item['id'] for item in preview['items']], ids)
+            self.assertEqual(listing.call_count, 3)
+            listing.reset_mock()
+            ops._validate_copy_plan(ops.previews[preview['token']])
+            self.assertEqual(listing.call_count, 3)
+        # 预览后出现的大写同名文件即使排在最后，也必须阻止整批启动。
+        collision = folder / '样例-199.MP4'
+        collision.write_bytes(b'keep existing video')
+        with self.assertRaisesRegex(ValueError, '不会覆盖'):
+            ops.start(preview['token'])
+        self.assertEqual(collision.read_bytes(), b'keep existing video')
+        self.assertEqual(len(list(folder.iterdir())), 2)
+        self.assertFalse((report / 'operations').exists())
+
+    def test_copy_rechecks_unicode_target_after_lock_even_with_a_missing_sibling_folder(self):
+        self.plan.set_target(self.ids[0], 'missing/first.png')
+        self.plan.set_target(self.ids[1], 'album/café.png')
+        self.plan.set_states(self.ids, 'include')
+        album = self.destination / 'album'
+        album.mkdir()
+        preview = self.ops.preview('copy', self.ids, str(self.destination))
+        collision = album / 'cafe\u0301.png'
+        lock = self.ops._job_lock
+
+        def add_conflict_before_lock():
+            collision.write_bytes(b'keep existing photo')
+            return lock()
+
+        with mock.patch.object(self.ops, '_job_lock', side_effect=add_conflict_before_lock):
+            with self.assertRaisesRegex(ValueError, '不会覆盖'):
+                self.ops.start(preview['token'])
+        self.assertFalse((self.destination / 'missing').exists())
+        self.assertEqual(collision.read_bytes(), b'keep existing photo')
+        self.assertFalse(operations._BATCH_LOCK.locked())
+
+    def test_copy_destination_checks_all_roots_without_walking_unrelated_media(self):
+        class IndexedRecords(dict):
+            def values(self):
+                raise AssertionError('walked every media path for a disjoint destination')
+
+        sibling = self.root / 'source-backup'
+        sibling.mkdir()
+        nested = self.source / 'output'
+        nested.mkdir()
+        second = self.destination / 'second'
+        second.mkdir()
+        video = second / 'video.mp4'
+        video.write_bytes(b'generated')
+        extra = dict(path=str(video), kind='视频', bytes=video.stat().st_size, mtime=video.stat().st_mtime)
+        document = dict(self.document, roots=[str(self.source), str(second)], files=self.records + [extra])
+        media = MediaActions(document)
+        ops = operations.FileOperations(self.report, media, lambda: self.plan)
+        with mock.patch.object(media, 'records', IndexedRecords(media.records)):
+            preview = ops.preview('copy', self.ids, str(sibling))
+            self.assertEqual([item['id'] for item in preview['items']], self.ids)
+        # 即使这批只选第一个来源，也不能把副本放进另一来源或含有原件的上级目录。
+        for destination in (self.source, nested, second, self.destination, self.root):
+            with self.subTest(destination=destination), self.assertRaisesRegex(ValueError, '原媒体|扫描来源'):
+                ops.preview('copy', self.ids, str(destination))
+        self.assertFalse(list(sibling.iterdir()))
+
+    def test_copy_rejects_conflict_with_unselected_item_after_preview(self):
+        preview = self.ops.preview('copy', self.ids[:1], str(self.destination))
+        saved = self.report / operations.STATE_FILE
+        changed = json.loads(saved.read_text(encoding='utf-8'))
+        changed['states'][self.ids[1]] = 'hold'
+        changed['targets'] = {self.ids[1]: self.records[0]['suggested_path'].upper()}
+        saved.write_text(json.dumps(changed), encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, '冲突'):
+            self.ops.start(preview['token'])
+        self.assertFalse(list(self.destination.iterdir()))
+        self.assertFalse((self.report / 'operations').exists())
+
+    def test_copy_rechecks_plan_without_folder_statistics_or_stale_selection(self):
+        plan_for_edit = OrganizationPlan(self.report, self.document)
+        with mock.patch.object(self.plan, '_snapshot', side_effect=AssertionError('rebuilt folder totals')):
+            preview = self.ops.preview('copy', self.ids[:1], str(self.destination))
+            plan_for_edit.set_states(self.ids[:1], 'hold')
+            with self.assertRaisesRegex(ValueError, '分类计划已变化'):
+                self.ops.start(preview['token'])
+            self.assertFalse(list(self.destination.iterdir()))
+            plan_for_edit.set_states(self.ids[:1], 'include')
+            new_preview = self.ops.preview('copy', self.ids[:1], str(self.destination))
+            result = self.finished(self.ops.start(new_preview['token'])['id'])
+            self.assertEqual(result['status'], 'complete')
+            self.assertEqual(result['items'][0]['sha256'], self.records[0]['sha256'])
 
     def test_unsafe_destination_pending_items_and_insufficient_space_are_rejected(self):
         for destination in (str(self.source), str(self.root), 'relative', str(self.source/'new')):
@@ -312,6 +438,81 @@ class OperationTests(unittest.TestCase):
             self.assertEqual(job['status'], 'stopped')
             self.assertTrue(Path(self.records[0]['path']).is_file())
 
+    def test_trash_preview_limits_work_to_selected_groups_and_checks_every_keeper(self):
+        class IndexedRecords(dict):
+            def items(self):
+                raise AssertionError("preview scanned the whole media library")
+
+        selected, kept, records, groups = [], [], [], []
+        for number in range(201):
+            paths = []
+            video = number % 2
+            for side in range(2):
+                path = self.source / f'pair-{number}-{side}.{"mp4" if video else "jpg"}'
+                path.write_bytes(f'generated-{number}'.encode())
+                info = path.stat()
+                records.append({'path': str(path), 'kind': '视频' if video else '照片',
+                                'bytes': info.st_size, 'mtime': info.st_mtime,
+                                'source_signature': file_signature(info), 'suggested_path': path.name})
+                paths.append(str(path))
+            groups.append({'paths': paths})
+            if number:
+                selected.append(media_id(paths[1]))
+                kept.append(media_id(paths[0]))
+        document = dict(self.document, files=records, duplicates=groups)
+        report = self.root / 'preview-many'
+        report.mkdir()
+        media, plan = MediaActions(document), OrganizationPlan(report, document)
+        media.records = IndexedRecords(media.records)
+        ops = operations.FileOperations(report, media, lambda: plan)
+        plan.set_target(selected[-1], 'edited/last.jpg')
+        with mock.patch.object(operations, 'trash_helper'), \
+             mock.patch.object(plan, '_effective_items', side_effect=AssertionError('rebuilt all targets')), \
+             mock.patch.object(media, 'validate', wraps=media.validate) as validate:
+            preview = ops.preview('trash', selected)
+            self.assertEqual([item['id'] for item in preview['items']], selected)
+            self.assertEqual(preview['items'][-1]['relative'], 'edited/last.jpg')
+            self.assertCountEqual([call.args[0] for call in validate.call_args_list], selected + kept)
+            with self.assertRaisesRegex(ValueError, '至少保留'):
+                ops.preview('trash', [selected[-1], kept[-1]])
+            Path(media.records[kept[-1]]['path']).unlink()
+            with self.assertRaisesRegex(ValueError, '保留文件'):
+                ops.preview('trash', selected)
+
+    def test_trash_preview_rejects_browse_only_keeper_and_accepts_another_valid_copy(self):
+        first = self.records[0]
+        path = self.source / 'retained.png'
+        path.write_bytes(Path(first['path']).read_bytes())
+        info = path.stat()
+        third = dict(first, path=str(path), mtime=info.st_mtime, source_signature=file_signature(info),
+                     suggested_path=path.name)
+        files = [first, dict(first, path=str(self.source / 'archived.png'), browse_only=True), third]
+        with mock.patch.object(operations, 'trash_helper'):
+            for count in (2, 3):
+                document = dict(self.document, files=files[:count],
+                                duplicates=[{'paths': [entry['path'] for entry in files[:count]]}])
+                report = self.root / f'keeper-{count}'
+                report.mkdir()
+                plan = OrganizationPlan(report, document)
+                ops = operations.FileOperations(report, MediaActions(document), lambda: plan)
+                if count == 2:
+                    with self.assertRaisesRegex(ValueError, '保留文件'):
+                        ops.preview('trash', self.ids[:1])
+                else:
+                    preview = ops.preview('trash', self.ids[:1])
+                    self.assertEqual([item['id'] for item in preview['items']], self.ids[:1])
+
+    def test_trash_preview_rechecks_included_conflicts_without_folder_stats(self):
+        with mock.patch.object(operations, 'trash_helper'), \
+             mock.patch.object(self.plan, '_snapshot', side_effect=AssertionError('rebuilt folder totals')):
+            self.ops.preview('trash', self.ids[:1])
+            saved = self.report / operations.STATE_FILE
+            invalid = json.loads(saved.read_text(encoding='utf-8'))
+            invalid['targets'] = {self.ids[1]: self.records[0]['suggested_path']}
+            saved.write_text(json.dumps(invalid), encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, '冲突'):
+                self.ops.preview('trash', self.ids[:1])
+
     def test_batch_checks_only_current_duplicate_group(self):
         records, groups, selected = [], [], []
         for number in range(104):
@@ -340,7 +541,7 @@ class OperationTests(unittest.TestCase):
         with mock.patch.object(operations, 'trash_helper', return_value=Path('/synthetic/trash')), \
              mock.patch.object(operations, 'trash_one', return_value={'trashed_path': 'generated'}) as trash, \
              mock.patch.object(media, 'validate', wraps=media.validate) as validate, \
-             mock.patch.object(plan, 'snapshot', wraps=plan.snapshot) as read_plan:
+             mock.patch.object(plan, 'trash_items', wraps=plan.trash_items) as read_plan:
             preview = ops.preview('trash', selected)
             identifier = ops.start(preview['token'])['id']
             # This performs over 200 durable journal writes for 104 files.
