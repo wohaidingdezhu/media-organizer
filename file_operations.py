@@ -930,21 +930,21 @@ class FileOperations:
         """Caller holds self.lock; record is an already validated disk journal."""
         if not isinstance(identifier, str) or len(identifier) != 24 or any(char not in "0123456789abcdef" for char in identifier):
             raise ValueError("操作记录不存在")
-        if identifier in self.jobs:
-            job = json.loads(json.dumps(self.jobs[identifier]))
-            if job["status"] == "running":
-                job["stop_requested"] = self._stop_requested(identifier)
-            if job.get("queue"):
-                from copy_queue import expand
-                job = expand(self, job)
-            return job
-        active = _ACTIVE_JOBS.get((self.report_key, identifier))
+        active = self.jobs.get(identifier) or _ACTIVE_JOBS.get((self.report_key, identifier))
         if active is not None:
             job = json.loads(json.dumps(active))
-            job["stop_requested"] = self._stop_requested(identifier)
             if job.get("queue"):
-                from copy_queue import expand
-                job = expand(self, job)
+                # 同一把锁内读取的历史记录已核对子批次。只复用与内存主任务一致的结果。
+                if (record is not None and record.get("queue") is True
+                        and all(record.get(key) == value for key, value in job.items() if key != "items")):
+                    for key in ('items', 'planned_items', 'batch_count', 'completed_batches', 'error'):
+                        if key in record:
+                            job[key] = record[key]
+                else:
+                    from copy_queue import expand
+                    job = expand(self, job)
+            if job["status"] == "running":
+                job["stop_requested"] = self._stop_requested(identifier)
             return job
         job = record if record is not None else self._read_job(identifier)
         if job.get("status") == "running":
@@ -972,21 +972,43 @@ class FileOperations:
                 names = sorted((name[:-5] for name in os.listdir(descriptor) if name.endswith('.json')))
             finally:
                 os.close(descriptor)
-        jobs, warnings = [], []
+        by_id, warnings = {}, []
         known_ids = set(names)
+        checked = set()
         for identifier in names:
+            if identifier in checked:
+                continue
+            checked.add(identifier)
+            reading = identifier
             try:
-                # Read and expand journals under the same lock as their writers.
-                # Reuse the checked record instead of expanding a queue twice.
+                # 日志名是随机 ID。先遇到子批次时，立即在同一把锁内读取主任务，
+                # 只跳过已经由 expand 核对过归属和清单的子批次。
                 with self.lock:
                     entry = self._read_job(identifier)
-                    if entry.get('queue_parent'):
-                        if entry['queue_parent'] not in known_ids:
+                    parent = entry.get('queue_parent')
+                    if parent:
+                        if parent not in known_ids:
                             raise ValueError('子批次缺少主任务记录，请核对')
-                        continue
-                    jobs.append(self._snapshot(identifier, entry))
+                        if parent in checked:
+                            if parent not in by_id:
+                                # 主任务读取失败已报告，不能据此断定其余子批次归属异常。
+                                continue
+                            raise ValueError('子批次未列入主任务，请核对')
+                        checked.add(parent)
+                        reading = parent
+                        entry = self._read_job(parent)
+                        if entry.get('queue_parent'):
+                            raise ValueError('分批任务不能相互嵌套')
+                    by_id[reading] = self._snapshot(reading, entry)
+                    children = entry['batch_ids'] if entry.get('queue') else ()
+                    checked.update(children)
+                    if parent and identifier not in children:
+                        reading = identifier
+                        raise ValueError('子批次未列入主任务，请核对')
             except (OSError, ValueError, TypeError) as error:
-                warnings.append("记录 " + identifier + " 读取失败：" + str(error))
+                warnings.append("记录 " + reading + " 读取失败：" + str(error))
+        # 同一秒创建的任务维持原来的主任务 ID 顺序，不受子批次文件名影响。
+        jobs = [by_id[key] for key in names if key in by_id]
         jobs.sort(key=lambda job: (job["status"] in {"running", "external_running"}, str(job.get("created_at", ""))), reverse=True)
         return {"jobs": jobs, "warnings": warnings}
 
