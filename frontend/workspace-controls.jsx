@@ -17,17 +17,19 @@ const orders = [
 const modes = [['list', '文件列表'], ['wall', '照片缩略图墙']];
 
 // 长目录列表只在选项、选中值或可用状态变化时更新。空间统计可能跳转到截断范围以外的目录。
-const Choice = memo(function Choice({id, label, value, options, disabled, change}) {
+/** @param {{id: string, label: string, value: string, options: string[][], disabled: boolean, change: (id: string, value: string) => void}} props */
+function ChoiceView({id, label, value, options, disabled, change}) {
   return <select id={id} aria-label={label} value={value} disabled={disabled}
     onChange={event => change(id, event.target.value)}>
     {options.map(([key, title]) => <option key={key} value={key}>{title}</option>)}
     {value && !options.some(([key]) => key === value) && <option value={value}>{value}</option>}
   </select>;
-});
+}
+const Choice = memo(ChoiceView);
 
 function Search({value, disabled, change}) {
   // 拼音输入期间只显示草稿。取消选词不能清空已跨页勾选的文件。
-  const [draft, setDraft] = useState(null);
+  const [draft, setDraft] = useState(/** @type {string | null} */ (null));
   function commit(text) {
     setDraft(null);
     if (text !== value) change('search', text);
@@ -37,7 +39,7 @@ function Search({value, disabled, change}) {
     onCompositionStart={event => setDraft(event.currentTarget.value)}
     onCompositionEnd={event => commit(event.currentTarget.value)}
     onChange={event => {
-      if (event.nativeEvent.isComposing || draft !== null) setDraft(event.target.value);
+      if (('isComposing' in event.nativeEvent && event.nativeEvent.isComposing) || draft !== null) setDraft(event.target.value);
       else commit(event.target.value);
     }} />;
 }

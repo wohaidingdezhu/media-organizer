@@ -3,7 +3,26 @@ on:
   push:
     branches: [main]
   pull_request:
+permissions:
+  contents: read
+# 只取消同一个 PR 被新提交替代的检查。主分支和手动重跑分别保留。
+concurrency:
+  group: tests-${{ github.run_attempt == 1 && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
 jobs:
+  frontend:
+    name: React and TypeScript
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --no-fund
+      - run: npm run typecheck
+      - run: node --test .github/scripts/retry-macos.test.cjs
   test:
     timeout-minutes: 15
     strategy:
@@ -30,7 +49,7 @@ jobs:
           cache-dependency-path: package-lock.json
       - name: Install frontend dependencies and verify the bundled UI
         run: |
-          npm ci
+          npm ci --no-audit --no-fund
           npm run build:ui
           git diff --exit-code -- issue_list_bundle.js
       - name: Install shared media and platform desktop backends
@@ -106,11 +125,12 @@ jobs:
   compatibility:
     name: Dual-platform compatibility
     if: always()
-    needs: [test, package]
+    needs: [frontend, test, package]
     runs-on: ubuntu-latest
     steps:
       - name: Require every platform and Python version to succeed
         env:
+          FRONTEND_RESULT: ${{ needs.frontend.result }}
           PACKAGE_RESULT: ${{ needs.package.result }}
           MATRIX_RESULT: ${{ needs.test.result }}
-        run: test "$MATRIX_RESULT" = "success" && test "$PACKAGE_RESULT" = "success"
+        run: test "$FRONTEND_RESULT" = "success" && test "$MATRIX_RESULT" = "success" && test "$PACKAGE_RESULT" = "success"

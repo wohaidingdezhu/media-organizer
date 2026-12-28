@@ -3,7 +3,7 @@ import {flushSync} from 'react-dom';
 import {createRoot} from 'react-dom/client';
 import {CenterArtwork, PreviewRepair} from './center-artwork.jsx';
 
-const MediaCard = React.memo(function MediaCard({entry, artwork, repair, manage, checked, busy, allowedToOpen, allowedToTrash, ui}) {
+function MediaCardView({entry, artwork, repair, manage, checked, busy, allowedToOpen, allowedToTrash, ui}) {
   const {item, coverLabel, meta, search, videoInfo} = entry;
   const video = item.kind !== 'photo';
   return <article className={'card' + (video ? '' : ' photo-card')} data-media-id={item.id}>
@@ -31,7 +31,8 @@ const MediaCard = React.memo(function MediaCard({entry, artwork, repair, manage,
         onClick={() => ui.trash(entry.ids)}>删除…</button>}
     </div>
   </article>;
-});
+}
+const MediaCard = React.memo(MediaCardView);
 
 export function CenterGallery({entries, ui}) {
   return entries.map(entry => <MediaCard key={entry.item.id} entry={entry} ui={ui} manage={ui.manage} busy={ui.busy}

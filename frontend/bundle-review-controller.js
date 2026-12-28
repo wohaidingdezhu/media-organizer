@@ -1,3 +1,4 @@
+import {errorMessage} from './error-message';
 // 按清单中的标识核对展示路径。重复标识有歧义，不能让 Map 的最后一条记录覆盖前面的冲突。
 function auditPaths(audit) {
   if (!Array.isArray(audit?.items) || !Array.isArray(audit.skipped) || !audit.counts) {
@@ -96,7 +97,7 @@ export function createBundleReview(dialog, workspace, draw) {
       review.audit = audit;
     } catch (error) {
       if (!isCurrent(review)) return;
-      review.error = error.message;
+      review.error = errorMessage(error);
     }
     refresh();
   }
@@ -130,7 +131,7 @@ export function createBundleReview(dialog, workspace, draw) {
       workspace.apply(report, items, review.anchor.kind);
       close();
     } catch (error) {
-      if (isCurrent(review)) review.error = error.message;
+      if (isCurrent(review)) review.error = errorMessage(error);
     } finally {
       if (current === review) {
         finish(review);

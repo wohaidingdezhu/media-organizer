@@ -51,10 +51,10 @@ export function ScanPanel({state, logRef, onScroll, onToggle}) {
 }
 
 function ScanPanelWithLog({state}) {
-  const log = useRef(null);
+  const log = useRef(/** @type {HTMLPreElement | null} */ (null));
   const follow = useRef(true);
   function scrollToLatest() {
-    if (follow.current) log.current.scrollTop = log.current.scrollHeight;
+    if (follow.current && log.current) log.current.scrollTop = log.current.scrollHeight;
   }
   useLayoutEffect(scrollToLatest, [state.log]);
   return <ScanPanel state={state} logRef={log} onToggle={event => {

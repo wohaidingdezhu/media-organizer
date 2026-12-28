@@ -2,7 +2,7 @@ import React, {useRef, useState} from 'react';
 import {flushSync} from 'react-dom';
 import {createRoot} from 'react-dom/client';
 
-function MediaActions({item, state, actions, wall}) {
+function MediaActions({item, state, actions, wall = false}) {
   const [opening, setOpening] = useState(false);
   const openLock = useRef(false);
   const pending = state.opening?.get(item.id);
@@ -50,7 +50,7 @@ function MediaActions({item, state, actions, wall}) {
   </>;
 }
 
-function MediaSelection({item, state, actions, wall}) {
+function MediaSelection({item, state, actions, wall = false}) {
   return <input type="checkbox" checked={state.selected.has(item.id)} disabled={state.busy || state.handled.has(item.path)}
     aria-label={(wall ? '选择照片 ' : '选择 ') + item.name}
     onChange={event => actions.select(item, event.target.checked)} />;

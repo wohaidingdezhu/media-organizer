@@ -49,7 +49,7 @@ function sortManagementItems(items, order) {
     if (order === 'size') return bytes(b) - bytes(a) || nameOrder(a, b);
     if (order === 'newest' || order === 'oldest') {
       const left = time(a), right = time(b);
-      if (left === null || right === null) return (left === null) - (right === null) || nameOrder(a, b);
+      if (left === null || right === null) return Number(left === null) - Number(right === null) || nameOrder(a, b);
       return (order === 'newest' ? right - left : left - right) || nameOrder(a, b);
     }
     return 0;
@@ -62,7 +62,8 @@ function photoBrowseSequence(visible, start) {
 }
 
 if (typeof module !== 'undefined' && module.exports)
-  module.exports = {managementItemsFor, sortManagementItems, photoBrowseSequence};
+  module.exports = {managementItemsFor, sortManagementItems, photoBrowseSequence,
+    managementFolderParts, managementFolderTree, managementFolderContains, managementFolderRows, organizedResultView};
 
 // Folder keys keep full ancestry, case and Unicode; equal leaf names never merge.
 function managementFolderParts(item, mode) {
@@ -74,12 +75,12 @@ function managementFolderParts(item, mode) {
   return folder.startsWith('/') ? ['/', ...folder.slice(1).split('/').filter(Boolean)] : ['来源未提供', ...(folder?[folder]:[])];
 }
 function managementFolderTree(items, mode) {
-  const nodes=new Map(), root={key:'',name:'全部文件夹',path:'',parts:[],parent:null,count:0,bytes:0,photos:0,videos:0,direct:0,children:[]};nodes.set('',root);
+  const nodes=new Map(), root={key:'',name:'全部文件夹',path:'',parts:[],parent:null,count:0,bytes:0,photos:0,videos:0,direct:0,children:/** @type {string[]} */ ([])};nodes.set('',root);
   for(const item of items){const parts=managementFolderParts(item,mode);let parent=root;
     for(let depth=0;depth<=parts.length;depth++){
       if(depth){const prefix=parts.slice(0,depth),key=JSON.stringify(prefix);let node=nodes.get(key);
-        if(!node){const windows=(mode==='result'?/^[A-Za-z]:[\\/]/:/^[A-Za-z]:\\$/).test(prefix[0])||prefix[0].startsWith('\\\\');const path=mode==='result'?prefix[0]+(prefix.length>1?(windows?'\\':'/')+prefix.slice(1).join(windows?'\\':'/'):''):mode==='target'?prefix.join('/'):(prefix[0]==='/'?'/'+prefix.slice(1).join('/'):windows?prefix[0]+prefix.slice(1).join('\\'):prefix.join('/'));node={key,name:prefix[depth-1],path,parts:prefix,parent:parent.key,count:0,bytes:0,photos:0,videos:0,direct:0,children:[]};nodes.set(key,node);parent.children.push(key);}parent=node;}
-      parent.count++;parent.bytes+=Number.isSafeInteger(item.bytes)&&item.bytes>=0?item.bytes:0;parent.photos+=item.kind==='照片';parent.videos+=item.kind==='视频';if(depth===parts.length)parent.direct++;
+        if(!node){const windows=(mode==='result'?/^[A-Za-z]:[\\/]/:/^[A-Za-z]:\\$/).test(prefix[0])||prefix[0].startsWith('\\\\');const path=mode==='result'?prefix[0]+(prefix.length>1?(windows?'\\':'/')+prefix.slice(1).join(windows?'\\':'/'):''):mode==='target'?prefix.join('/'):(prefix[0]==='/'?'/'+prefix.slice(1).join('/'):windows?prefix[0]+prefix.slice(1).join('\\'):prefix.join('/'));node={key,name:prefix[depth-1],path,parts:prefix,parent:parent.key,count:0,bytes:0,photos:0,videos:0,direct:0,children:/** @type {string[]} */ ([])};nodes.set(key,node);parent.children.push(key);}parent=node;}
+      parent.count++;parent.bytes+=Number.isSafeInteger(item.bytes)&&item.bytes>=0?item.bytes:0;parent.photos+=Number(item.kind==='照片');parent.videos+=Number(item.kind==='视频');if(depth===parts.length)parent.direct++;
     }
   }
   for(const node of nodes.values())node.children.sort((a,b)=>compareManagementNames(nodes.get(a).name,nodes.get(b).name));
@@ -96,7 +97,6 @@ function managementFolderRows(nodes, active, mode, query='', order='name') {
   const byName=(a,b)=>compareManagementNames(a.name,b.name)||compareManagementNames(a.path,b.path)||(a.key<b.key?-1:a.key>b.key?1:0);
   return rows.sort((a,b)=>(order==='size'?b.bytes-a.bytes:order==='count'?b.count-a.count:0)||byName(a,b));
 }
-if(typeof module!=='undefined'&&module.exports)Object.assign(module.exports,{managementFolderParts,managementFolderTree,managementFolderContains,managementFolderRows});
 
 // Successful copy records only; filtering never reads the destination disk.
 function organizedResultView(items, {key='',kind='',query='',order='name',descendants=true}={}) {
@@ -115,4 +115,3 @@ function organizedResultView(items, {key='',kind='',query='',order='name',descen
   return {active,folders,rows,ancestors,bytes:rows.reduce((total,item)=>total+size(item),0),
     photos:rows.filter(item=>item.kind==='照片').length,videos:rows.filter(item=>item.kind==='视频').length};
 }
-if(typeof module!=='undefined'&&module.exports)Object.assign(module.exports,{organizedResultView});

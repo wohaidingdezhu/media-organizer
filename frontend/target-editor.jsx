@@ -1,3 +1,4 @@
+import {errorMessage} from './error-message';
 import React, {useState} from 'react';
 import {flushSync} from 'react-dom';
 import {createRoot} from 'react-dom/client';
@@ -51,7 +52,7 @@ export function mountTargetEditor(dialog, workspace) {
       close();
     } catch (err) {
       session.pending = false;
-      session.error = err.message;
+      session.error = errorMessage(err);
       refresh();
       dialog.querySelector('#editor-target').focus();
     }

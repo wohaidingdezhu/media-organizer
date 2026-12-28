@@ -30,6 +30,7 @@ const dom = new JSDOM(fs.readFileSync(0, 'utf8'), {
           return new Promise(resolve => {finishCancel = () => resolve(reply(status = {...running,
             cancel_requested:true, logs:[...running.logs, '已请求取消']}));});
         case 'api/restore/preview':
+          if (options.body.name === '无响应.zip') throw null;
           return new Promise(resolve => {finishPreview = () => resolve(reply({token:options.body.name, reports:1, files:3}));});
         case 'api/restore/confirm':
           return new Promise((resolve, reject) => {
@@ -125,10 +126,16 @@ async function run() {
     Object.defineProperty(input, 'files', {configurable:true, value:[new dom.window.File(['generated'], name)]});
     input.dispatchEvent(new dom.window.Event('change', {bubbles:true}));
   }
+  Object.defineProperty(input, 'files', {configurable:true, value:null});
+  input.dispatchEvent(new dom.window.Event('change', {bubbles:true}));
+  assert(!requests.some(call => call.route === 'api/restore/preview'), 'empty picker starts no restore');
+  choose('无响应.zip');
+  await until(() => !input.disabled && get('backup-status').textContent.includes('请重试'), 'null rejection releases picker with feedback');
+  assert(confirm.hidden && confirm.disabled);
   choose('最先.zip');
   await until(() => finishPreview && input.disabled, 'the pending validation locks the picker');
   choose('另一份.zip');
-  assert.equal(requests.filter(call => call.route === 'api/restore/preview').length, 1);
+  assert.equal(requests.filter(call => call.route === 'api/restore/preview').length, 2);
   finishPreview();
   await until(() => !confirm.disabled, 'validated archive can be confirmed');
   assert(get('restore-summary').textContent.includes('最先.zip'));

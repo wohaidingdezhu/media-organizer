@@ -1,0 +1,16 @@
+{
+  "compilerOptions": {
+    "target": "ES2021",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react",
+    "allowJs": true,
+    "strict": true,
+    "noEmit": true,
+    "incremental": true,
+    "tsBuildInfoFile": "./node_modules/.cache/ui-strict.tsbuildinfo",
+    "forceConsistentCasingInFileNames": true,
+    "types": []
+  },
+  "include": ["frontend/**/*.ts", "frontend/**/*.tsx"]
+}

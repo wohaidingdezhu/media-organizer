@@ -2,6 +2,12 @@ export const categories = {review: '需处理', handled: '已有成功记录', h
 export const pageSize = 50;
 export const selectionLimit = 200;
 
+/**
+ * @typedef {{path: string, reason: string, reasonGroup?: string, category?: string}} Skip
+ * @param {{items: Array<{path: string, relative?: string}>, skipped?: Skip[]}} preview
+ * @param {Array<{path: string, kind: string}>} media
+ * @returns {Array<Skip & {kind: string, category: keyof typeof categories}>}
+ */
 export function buildIssues(preview, media) {
   const kinds = new Map(media.map(item => [item.path, item.kind]));
   const issues = new Map((preview.skipped || []).map(item => [item.path, item]));
@@ -20,7 +26,7 @@ export function buildIssues(preview, media) {
   return Array.from(issues.values(), item => ({
     ...item,
     kind: kinds.get(item.path) || '附件',
-    category: ['handled', 'held'].includes(item.category) ? item.category : 'review',
+    category: (item.category === 'handled' || item.category === 'held') ? item.category : 'review',
   }));
 }
 

@@ -10,7 +10,7 @@ export function OperationFilters({state, actions}) {
     </select>
     <input type="search" aria-label={'搜索批次 ' + state.id + ' 的文件'}
       placeholder="搜索本批次路径或错误…" value={state.query}
-      onInput={event => actions.search(event.target.value)} />
+      onInput={event => actions.search(event.currentTarget.value)} />
   </>;
 }
 
