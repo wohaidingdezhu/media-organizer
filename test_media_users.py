@@ -410,8 +410,10 @@ setTimeout(()=>{try{
             group['files'].append(record)
         self.update('assign',user_id=owner,ids=[self.movie])
         plan=OrganizationPlan(self.report,self.document)
-        with self.assertRaisesRegex(ValueError,'1–200'):
-            self.catalog.plan(plan,{'ids':[self.movie],'revision':self.catalog.snapshot()['revision']})
+        with mock.patch.object(plan, 'snapshot', wraps=plan.snapshot) as read_plan:
+            with self.assertRaisesRegex(ValueError, '1–200'):
+                self.catalog.plan(plan, {'ids': [self.movie], 'revision': self.catalog.snapshot()['revision']})
+            read_plan.assert_not_called()
         self.assertFalse((self.report/STATE_FILE).exists())
 
     def test_http_management_origin_stale_page_and_rendered_resources(self):

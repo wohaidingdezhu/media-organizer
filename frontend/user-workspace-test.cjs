@@ -7,7 +7,8 @@ const photo = {id: 'photo:1', title: '旅行.png', kind: '照片', username: '�
   user_id: 'u', files: [{path: 'C:\\pics\\旅行.png'}]};
 const movie = {id: 'movie:2', title: '电影', kind: '电影', username: '未分配',
   user_id: '', files: [{path: '/films/movie.mp4'}]};
-const data = {revision: 'r', users: [{id: 'u', name: '张三', file_count: 1, media_count: 1}], items: [photo, movie]};
+let failRefresh = false;
+let data = {revision: 'r', users: [{id: 'u', name: '张三', file_count: 1, media_count: 1}], items: [photo, movie]};
 const errors = [];
 const virtualConsole = new VirtualConsole();
 virtualConsole.on('jsdomError', error => errors.push(error.message));
@@ -24,7 +25,7 @@ const dom = new JSDOM(source, {
       if (route === 'api/media') return reply({ids_by_path: {}, available: false});
       if (route === 'api/operations') return reply({jobs: [], warnings: []});
       assert.equal(route, 'api/users');
-      if (!options?.body) return reply(data);
+      if (!options?.body) return failRefresh ? reply({error: '分类读取中断'}, false) : reply(data);
       const payload = JSON.parse(options.body);
       calls.push(payload);
       if (payload.action === 'assign') return new Promise(resolve => { finishAssign = () => resolve(reply(data)); });
@@ -109,6 +110,45 @@ async function verify() {
   node('user-delete-cancel').click();
   await until(() => !node('user-delete-dialog').open, 'cancel delete');
   assert(!calls.some(call => call.action === 'delete'));
+  // 104 个归属单元可一起保存。电影分段展开后共 201 个文件，分类计划需先减选。
+  const photos = Array.from({length: 103}, (_, i) => ({...photo, id: 'photo:' + i,
+    files: [{path: 'generated/' + i + '.jpg'}]}));
+  const film = {...movie, user_id: 'u', username: '张三',
+    files: Array.from({length: 98}, (_, i) => ({path: 'generated/part-' + i + '.mp4'}))};
+  data = {...data, revision: 'batch', items: [...photos, film]};
+  node('user-refresh').click();
+  await until(() => cards().length === 50 && !node('user-refresh').disabled, 'read new groups');
+  assert.match(node('user-selected').textContent, /已勾选 0 项/);
+  for (let page = 1; page <= 3; page++) {
+    node('user-select-page').click();
+    await until(() => node('user-selected').textContent.includes('已勾选 ' + Math.min(50 * page, 104) + ' 项'), 'select across pages');
+    if (page < 3) {
+      node('user-next').click();
+      await until(() => node('user-page').textContent.includes('第 ' + (page + 1) + '/'), 'next page');
+    }
+  }
+  node('user-select-page').click();
+  assert.match(node('user-selected').textContent, /201 个文件/);
+  assert(!node('user-assign').disabled && node('user-plan').disabled);
+  const previous = calls.length;
+  node('user-plan').click();
+  assert.equal(calls.length, previous, 'no oversized preview request');
+  change('media-kind', '照片');
+  failRefresh = true;
+  node('user-refresh').click();
+  await until(() => node('user-error').textContent.includes('分类读取中断'), 'refresh failure');
+  assert.match(node('user-selected').textContent, /104 项/);
+  failRefresh = false;
+  node('user-refresh').click();
+  await until(() => !node('user-refresh').disabled && !node('user-error').textContent, 'refresh retry');
+  assert.match(node('user-selected').textContent, /104 项.*201 个文件/);
+  assert(cards().every(card => card.querySelector('input').checked));
+  cards()[0].querySelector('input').click();
+  await until(() => !node('user-plan').disabled, '200 files can be previewed');
+  assert.match(node('user-selected').textContent, /103 项.*200 个文件/);
+  node('user-plan').click();
+  await until(() => node('user-plan-dialog').open, 'preview reduced selection');
+  assert.deepEqual(calls.at(-1).ids, [...photos.slice(1), film].map(item => item.id));
   assert.deepEqual(errors, []);
 }
 

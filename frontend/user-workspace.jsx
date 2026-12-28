@@ -91,7 +91,8 @@ function UserWorkspace() {
   const [dialogError, setDialogError] = useState('');
   const [name, setName] = useState('');
   const [preview, setPreview] = useState(/** @type {import('./ui-types').PlanPreview | null} */ (null));
-  const [selected, setSelected] = useState(/** @type {Set<string>} */ (new Set()));
+  // 只为勾选项记录分段数量，翻页或筛选后无需重新遍历整个资料库。
+  const [selected, setSelected] = useState(/** @type {Map<string, number>} */ (new Map()));
   const [owner, setOwner] = useState('');
   const [assign, setAssign] = useState('');
   const [userQuery, setUserQuery] = useState('');
@@ -114,7 +115,13 @@ function UserWorkspace() {
   const current = Math.min(page, pages - 1);
   const visible = items.slice(current * pageSize, (current + 1) * pageSize);
   const locked = busy || operating || !data;
+  const selectedFiles = useMemo(() => {
+    let total = 0;
+    for (const count of selected.values()) total += count;
+    return total;
+  }, [selected]);
   const canUseSelection = !locked && selected.size > 0 && selected.size <= actionLimit;
+  const canPreview = canUseSelection && selectedFiles <= actionLimit;
 
   /** @param {import('./ui-types').UserSnapshot} result */
   function accept(result) {
@@ -152,8 +159,11 @@ function UserWorkspace() {
       accept(result);
       setOperating(active);
       setAccess(media);
-      setSelected(new Set());
-      notify(active ? '当前文件操作未完成或记录需核对，暂缓修改用户分类。' : '已读取最新用户名与归属。');
+      // 版本覆盖用户名、归属和分段清单。分组可能变化，不能将旧勾选套用到新的整部电影。
+      const changed = selected.size > 0 && (!result.revision || data?.revision !== result.revision);
+      if (changed) setSelected(new Map());
+      const message = active ? '当前文件操作未完成或记录需核对，暂缓修改用户分类。' : '已读取最新用户名与归属。';
+      notify(message + (changed ? '分类或媒体清单已变化，请重新勾选。' : ''));
     }, message => { if (message) setOperating(true); setError(message); });
   }
   useEffect(() => { refresh(); }, []);
@@ -185,9 +195,9 @@ function UserWorkspace() {
   }
 
   function previewPlan() {
-    if (!canUseSelection) return;
+    if (!canPreview) return;
     return run(async () => {
-      const params = {ids: [...selected], revision: data.revision, photo_layout: photoLayout, resolve_names: namePolicy !== 'reject'};
+      const params = {ids: [...selected.keys()], revision: data.revision, photo_layout: photoLayout, resolve_names: namePolicy !== 'reject'};
       const result = await request('api/users', {action: 'plan-preview', ...params});
       setPreview({result, params});
       startDialog('plan');
@@ -252,16 +262,23 @@ function UserWorkspace() {
         </div>
         <div className="controls">
           <button id="user-select-page" type="button" disabled={busy || !visible.length}
-            onClick={() => setSelected(previous => new Set([...previous, ...visible.map(item => item.id)]))}>全选当前页</button>
-          <button id="user-clear" type="button" disabled={busy || !selected.size} onClick={() => setSelected(new Set())}>清空勾选</button>
-          <span id="user-selected" role="status">已勾选 {selected.size} 项（跨页保留）{selected.size > actionLimit && ' · 每次最多处理 200 项'}</span>
+            onClick={() => setSelected(previous => {
+              const next = new Map(previous);
+              for (const item of visible) next.set(item.id, item.files.length);
+              return next;
+            })}>全选当前页</button>
+          <button id="user-clear" type="button" disabled={busy || !selected.size} onClick={() => setSelected(new Map())}>清空勾选</button>
+          <span id="user-selected" role="status">已勾选 {selected.size} 项 · {selectedFiles} 个文件（跨页保留）
+            {selected.size > actionLimit ? ' · 每次最多处理 200 项' : selectedFiles > actionLimit &&
+              ' · 可保存归属。电影分段单独计数，预览分类计划前请减少到 200 个文件以内。'}
+          </span>
         </div>
         <div className="controls">
-          <select id="assign-user" aria-label="选择归属用户名" value={assign} onChange={event => setAssign(event.target.value)}>
+          <select id="assign-user" aria-label="选择归属用户名" disabled={busy} value={assign} onChange={event => setAssign(event.target.value)}>
             <UserOptions users={users} />
           </select>
           <button id="user-assign" type="button" className="primary" disabled={!canUseSelection}
-            onClick={() => change({action: 'assign', user_id: assign, ids: [...selected]})}>保存勾选项归属</button>
+            onClick={() => change({action: 'assign', user_id: assign, ids: [...selected.keys()]})}>保存勾选项归属</button>
         </div>
         <div className="controls">
           <label htmlFor="photo-layout">照片目录</label>
@@ -272,14 +289,14 @@ function UserWorkspace() {
           <select id="photo-names" disabled={busy} value={namePolicy} onChange={event => setNamePolicy(event.target.value)}>
             <option value="suggest">预览区分后缀建议</option><option value="reject">遇到重名停止</option>
           </select>
-          <button id="user-plan" type="button" disabled={!canUseSelection} onClick={previewPlan}>预览按用户名分类</button>
+          <button id="user-plan" type="button" disabled={!canPreview} onClick={previewPlan}>预览按用户名分类</button>
         </div>
         <p className="muted">照片缺少日期时归入“日期未知”。同名后缀用于复制计划，电影保留原文件名。归属跨扫描保留，分类计划仅属于本次扫描。</p>
         <div id="user-media" className="wall">
           {visible.map(item => <MediaCard key={item.id} item={item} checked={selected.has(item.id)} busy={busy} locked={locked}
             access={access} notify={notify} reportError={setError} select={(id, checked) => setSelected(previous => {
-              const next = new Set(previous);
-              if (checked) next.add(id);
+              const next = new Map(previous);
+              if (checked) next.set(id, item.files.length);
               else next.delete(id);
               return next;
             })} />)}

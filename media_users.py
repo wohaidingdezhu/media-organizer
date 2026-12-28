@@ -184,8 +184,11 @@ class UserCatalog:
                 raise ValueError('请选择有效的照片目录模板与同名处理方式')
             if apply and ('photo_layout' in payload or 'resolve_names' in payload) and not isinstance(payload.get('targets_digest'), str):
                 raise ValueError('请先预览分类计划再确认保存')
+            # 归属按整部电影计数，计划按分段文件计数。超限时无需读取整份整理计划。
+            if sum(len(item['files']) for item in items) > 200:
+                raise ValueError('电影展开后超出限制，每批分类计划须包含 1–200 个当前报告文件')
             current = {item['id']: item for item in organization.snapshot()['items']}
-            targets, photos = {}, set()
+            targets, photos, date_sources = {}, set(), {}
             for item in items:
                 if not item['user_id'] or item['user_id'] == 'mixed':
                     raise ValueError('请先为所选照片和整部电影分配一个用户名')
@@ -207,10 +210,10 @@ class UserCatalog:
                             folder /= safe_segment(file['edition']) + '-' + file['edition_key']
                         target = folder / source_path(file['path']).name
                     targets[file['id']] = str(target)
+                    date_sources[file['id']] = item.get('date_source', '')
             result = organization.update_targets(targets, payload.get('plan_revision'), apply=apply,
                 resolve_ids=photos if resolve_names else None, expected_digest=payload.get('targets_digest'))
             result.update(photo_layout=layout, resolve_names=resolve_names)
             for change in result['items']:
-                unit = next(item for item in items if any(file['id'] == change['id'] for file in item['files']))
-                change['date_source'] = unit.get('date_source', '')
+                change['date_source'] = date_sources[change['id']]
             return result
