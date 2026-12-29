@@ -479,6 +479,30 @@ setTimeout(()=>{try{
         result=subprocess.run(['node','-e',code],input=json.dumps(value),text=True,encoding='utf-8',capture_output=True)
         self.assertEqual(result.returncode,0,result.stderr)
 
+    def test_frontend_checks_real_plan_and_save_receipt_for_movie_and_photo(self):
+        owner = self.create()
+        ids = [self.movie, self.photo]
+        snapshot = self.update('assign', user_id=owner, ids=ids)
+        params = {'ids': ids, 'revision': snapshot['revision'], 'photo_layout': 'month', 'resolve_names': True}
+        preview = self.catalog.plan(self.plan, params)
+        saved = self.catalog.plan(self.plan, {**params, 'plan_revision': preview['revision'],
+                                             'targets_digest': preview['targets_digest']}, apply=True)
+        self.assertEqual(len(preview['items']), 4)
+        self.node("""
+            const assert = require('node:assert/strict');
+            const {loader, units, ids, preview, saved} = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+            const {matchesPlan} = require(loader).loadView('user-plan.ts');
+            const selection = new Map(ids.map(id => [id, units.find(unit => unit.id === id).files]));
+            assert(matchesPlan(preview, selection));
+            assert(matchesPlan(saved, selection, preview));
+            assert(!matchesPlan(saved, selection));
+            assert(!matchesPlan({...saved, targets_digest: 'other'}, selection, preview));
+            saved.items[0].after += '.other';
+            assert(!matchesPlan(saved, selection, preview));
+        """, {'loader': str(Path(__file__).resolve().parent / 'frontend' / 'view-test-dom.cjs'),
+              'units': snapshot['items'], 'ids': ids, 'preview': preview, 'saved': saved})
+        self.unchanged()
+
     def test_actual_user_ui_crud_filter_preview_and_error_guards(self):
         server, prefix = self.server()
         page = request(server, prefix + 'users.html')[1]

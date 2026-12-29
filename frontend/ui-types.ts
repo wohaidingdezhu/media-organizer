@@ -47,11 +47,15 @@ export type PlanPreview = {
   params: {ids: string[]; revision: string; photo_layout: string; resolve_names: boolean};
   result: {
     revision: string;
+    saved: boolean;
+    ids: string[];
     targets_digest: string;
     changed_count: number;
-    name_conflict_count?: number;
+    name_conflict_count: number;
     items: Array<{
       path: string;
+      id: string;
+      changed: boolean;
       before: string;
       after: string;
       name_conflict?: boolean;

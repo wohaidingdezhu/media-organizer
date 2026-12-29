@@ -1,3 +1,4 @@
+import {matchesPlan} from './user-plan';
 import {errorMessage} from './error-message';
 import React, {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
@@ -5,8 +6,8 @@ import {createRoot} from 'react-dom/client';
 const pageSize = 50;
 const actionLimit = 200;
 
-async function request(route = 'api/users', payload) {
-  const options = payload ? {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)} : {};
+async function request(route = 'api/users', payload, signal = undefined) {
+  const options = payload ? {signal, method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)} : {};
   const response = await fetch(route, options);
   const result = await response.json();
   if (!response.ok) throw Error(result.error || '请求失败');
@@ -34,8 +35,9 @@ function Dialog({id, title, error, active, locked, onClose, children}) {
 
 function UserOptions({users, filter = false}) {
   return <>
-    <option value="">{filter ? '全部用户名' : '未分配'}</option>
-    {filter && <><option value="unassigned">未分配</option><option value="mixed">归属不一致</option></>}
+    <option value="" disabled={!filter}>{filter ? '全部用户名' : '请选择归属用户名'}</option>
+    <option value="unassigned">{filter ? '未分配' : '未分配（解除归属）'}</option>
+    {filter && <option value="mixed">归属不一致</option>}
     {users.map(user => <option value={user.id} key={user.id}>{user.name}</option>)}
   </>;
 }
@@ -91,8 +93,8 @@ function UserWorkspace() {
   const [dialogError, setDialogError] = useState('');
   const [name, setName] = useState('');
   const [preview, setPreview] = useState(/** @type {import('./ui-types').PlanPreview | null} */ (null));
-  // 只为勾选项记录分段数量，翻页或筛选后无需重新遍历整个资料库。
-  const [selected, setSelected] = useState(/** @type {Map<string, number>} */ (new Map()));
+  // 只保留勾选项的分段清单引用，翻页或筛选后无需重新遍历整个资料库。
+  const [selected, setSelected] = useState(/** @type {import('./user-plan').Selection} */ (new Map()));
   const [owner, setOwner] = useState('');
   const [assign, setAssign] = useState('');
   const [userQuery, setUserQuery] = useState('');
@@ -102,6 +104,7 @@ function UserWorkspace() {
   const [photoLayout, setPhotoLayout] = useState('month');
   const [namePolicy, setNamePolicy] = useState('suggest');
   const inFlight = useRef(false);
+  const [reader, setReader] = useState(/** @type {AbortController | null} */ (null));
 
   const users = data?.users || [];
   const foundUsers = users.filter(user => user.name.toLocaleLowerCase().includes(userQuery.trim().toLocaleLowerCase()));
@@ -117,7 +120,7 @@ function UserWorkspace() {
   const locked = busy || operating || !data;
   const selectedFiles = useMemo(() => {
     let total = 0;
-    for (const count of selected.values()) total += count;
+    for (const files of selected.values()) total += files.length;
     return total;
   }, [selected]);
   const canUseSelection = !locked && selected.size > 0 && selected.size <= actionLimit;
@@ -128,7 +131,7 @@ function UserWorkspace() {
     setData(result);
     const ids = new Set(result.users.map(user => user.id));
     if (owner && !['unassigned', 'mixed'].includes(owner) && !ids.has(owner)) setOwner('');
-    if (assign && !ids.has(assign)) setAssign('');
+    if (assign && assign !== 'unassigned' && !ids.has(assign)) setAssign('');
   }
 
   function notify(message) {
@@ -136,19 +139,34 @@ function UserWorkspace() {
     setPlanLink('');
   }
 
-  async function run(task, onError = setError) {
+  async function run(task, onError = setError, readingPlan = false) {
     if (inFlight.current) return;
     inFlight.current = true;
+    const controller = readingPlan ? new AbortController() : null;
+    setReader(controller);
     setBusy(true);
     onError('');
     try {
-      await task();
+      await task(controller?.signal);
     } catch (failure) {
-      onError(errorMessage(failure));
+      if (!controller?.signal.aborted) onError(errorMessage(failure));
     } finally {
-      inFlight.current = false;
-      setBusy(false);
+      // 停止等待后可能已开始下一次请求，旧请求不能解锁新的操作。
+      if (!controller?.signal.aborted) {
+        inFlight.current = false;
+        setReader(null);
+        setBusy(false);
+      }
     }
+  }
+
+  function stopPreview() {
+    if (!reader || reader.signal.aborted) return;
+    reader.abort();
+    inFlight.current = false;
+    setReader(null);
+    setBusy(false);
+    notify('已停止等待，未保存分类计划。勾选已保留。');
   }
 
   function refresh() {
@@ -196,20 +214,28 @@ function UserWorkspace() {
 
   function previewPlan() {
     if (!canPreview) return;
-    return run(async () => {
+    return run(async signal => {
+      notify('正在核对 ' + selectedFiles + ' 个文件的分类位置…');
       const params = {ids: [...selected.keys()], revision: data.revision, photo_layout: photoLayout, resolve_names: namePolicy !== 'reject'};
-      const result = await request('api/users', {action: 'plan-preview', ...params});
+      const result = await request('api/users', {action: 'plan-preview', ...params}, signal);
+      if (signal.aborted) return;
+      if (!matchesPlan(result, selected)) throw Error('分类预览与勾选清单不一致，未保存。请重新预览。');
       setPreview({result, params});
+      notify('');
       startDialog('plan');
-    });
+    }, message => {
+      if (message) notify('');
+      setError(message);
+    }, true);
   }
 
   function applyPlan() {
-    if (locked || !preview) return;
+    if (locked || !preview || preview.invalid) return;
     return run(async () => {
       const {result, params} = preview;
       try {
         const saved = await request('api/users', {...params, action: 'plan-apply', plan_revision: result.revision, targets_digest: result.targets_digest});
+        if (!matchesPlan(saved, selected, result)) throw Error('保存结果未确认，请先核对整理计划。');
         closeDialog();
         setNotice('分类计划已保存。请在整理页核对、纳入计划，再预览确认复制。');
         setPlanLink('organize.html#user-plan=' + saved.ids.join(','));
@@ -264,7 +290,7 @@ function UserWorkspace() {
           <button id="user-select-page" type="button" disabled={busy || !visible.length}
             onClick={() => setSelected(previous => {
               const next = new Map(previous);
-              for (const item of visible) next.set(item.id, item.files.length);
+              for (const item of visible) next.set(item.id, item.files);
               return next;
             })}>全选当前页</button>
           <button id="user-clear" type="button" disabled={busy || !selected.size} onClick={() => setSelected(new Map())}>清空勾选</button>
@@ -277,8 +303,10 @@ function UserWorkspace() {
           <select id="assign-user" aria-label="选择归属用户名" disabled={busy} value={assign} onChange={event => setAssign(event.target.value)}>
             <UserOptions users={users} />
           </select>
-          <button id="user-assign" type="button" className="primary" disabled={!canUseSelection}
-            onClick={() => change({action: 'assign', user_id: assign, ids: [...selected.keys()]})}>保存勾选项归属</button>
+          <button id="user-assign" type="button" className="primary" disabled={!canUseSelection || !assign}
+            onClick={() => assign && change({action: 'assign', user_id: assign === 'unassigned' ? '' : assign, ids: [...selected.keys()]})}>
+            {assign === 'unassigned' ? '解除勾选项归属' : '保存勾选项归属'}
+          </button>
         </div>
         <div className="controls">
           <label htmlFor="photo-layout">照片目录</label>
@@ -289,14 +317,17 @@ function UserWorkspace() {
           <select id="photo-names" disabled={busy} value={namePolicy} onChange={event => setNamePolicy(event.target.value)}>
             <option value="suggest">预览区分后缀建议</option><option value="reject">遇到重名停止</option>
           </select>
-          <button id="user-plan" type="button" disabled={!canPreview} onClick={previewPlan}>预览按用户名分类</button>
+          <button id="user-plan" type="button" disabled={!canPreview} onClick={previewPlan}>
+            {reader ? '正在核对 ' + selectedFiles + ' 个文件…' : '预览按用户名分类'}
+          </button>
+          {reader && <button type="button" id="user-plan-stop" onClick={stopPreview}>停止等待</button>}
         </div>
         <p className="muted">照片缺少日期时归入“日期未知”。同名后缀用于复制计划，电影保留原文件名。归属跨扫描保留，分类计划仅属于本次扫描。</p>
         <div id="user-media" className="wall">
           {visible.map(item => <MediaCard key={item.id} item={item} checked={selected.has(item.id)} busy={busy} locked={locked}
             access={access} notify={notify} reportError={setError} select={(id, checked) => setSelected(previous => {
               const next = new Map(previous);
-              if (checked) next.set(id, item.files.length);
+              if (checked) next.set(id, item.files);
               else next.delete(id);
               return next;
             })} />)}
@@ -348,7 +379,7 @@ function UserWorkspace() {
       <div className="actions">
         <button type="button" id="user-plan-cancel" disabled={busy} onClick={closeDialog}>取消</button>
         <button type="button" id="user-plan-save" className="primary" disabled={locked || !preview || preview.invalid}
-          onClick={applyPlan}>确认保存分类计划</button>
+          onClick={applyPlan}>{busy && preview ? '正在保存…' : '确认保存分类计划'}</button>
       </div>
     </Dialog>
   </>;
