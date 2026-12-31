@@ -117,6 +117,18 @@ class MediaUserTests(unittest.TestCase):
             self.catalog.update({'action':'create','name':'王五','revision':snapshot['revision']})
         self.assertEqual((self.root/NAME).read_bytes(),before)
 
+    def test_batch_receipt_reuses_one_locked_grouping_and_next_request_reads_again(self):
+        owner = self.create()
+        read = mock.Mock(return_value=self.document)
+        catalog = UserCatalog(self.root, read)
+        result = catalog.update({'action': 'assign', 'user_id': owner, **self.selected()})
+        read.assert_called_once_with()
+        self.assertEqual(result['users'][0]['media_count'], 2)
+        self.assertEqual(result['users'][0]['file_count'], 4)
+        self.assertEqual(result, catalog.snapshot())
+        self.assertEqual(read.call_count, 2)
+        self.unchanged()
+
     def test_whole_movie_membership_changes_require_refresh_and_report_mixed_owners(self):
         owner = self.create()
         self.update('assign', user_id=owner, ids=[self.movie])
@@ -490,9 +502,10 @@ setTimeout(()=>{try{
         self.assertEqual(len(preview['items']), 4)
         self.node("""
             const assert = require('node:assert/strict');
-            const {loader, units, ids, preview, saved} = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
-            const {matchesPlan} = require(loader).loadView('user-plan.ts');
-            const selection = new Map(ids.map(id => [id, units.find(unit => unit.id === id).files]));
+            const {loader, snapshot, ids, preview, saved} = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+            const {matchesPlan, reconcileSelection} = require(loader).loadView('user-plan.ts');
+            const selected = new Map(ids.map(id => [id, snapshot.items.find(unit => unit.id === id)]));
+            const selection = reconcileSelection(snapshot, selected, snapshot.users[0].id);
             assert(matchesPlan(preview, selection));
             assert(matchesPlan(saved, selection, preview));
             assert(!matchesPlan(saved, selection));
@@ -500,7 +513,7 @@ setTimeout(()=>{try{
             saved.items[0].after += '.other';
             assert(!matchesPlan(saved, selection, preview));
         """, {'loader': str(Path(__file__).resolve().parent / 'frontend' / 'view-test-dom.cjs'),
-              'units': snapshot['items'], 'ids': ids, 'preview': preview, 'saved': saved})
+              'snapshot': snapshot, 'ids': ids, 'preview': preview, 'saved': saved})
         self.unchanged()
 
     def test_actual_user_ui_crud_filter_preview_and_error_guards(self):

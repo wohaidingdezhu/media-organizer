@@ -50,9 +50,12 @@ def units_from(document):
         if not isinstance(item, dict) or item.get('kind') not in {'照片', '视频'}:
             continue
         path = item.get('path')
-        if not isinstance(path, str) or not path or '\x00' in path or media_id(path) in records:
+        if not isinstance(path, str) or not path or '\x00' in path:
             raise ValueError('报告含无效或重复媒体路径，请重新扫描')
-        records[media_id(path)] = item
+        identifier = media_id(path)
+        if identifier in records:
+            raise ValueError('报告含无效或重复媒体路径，请重新扫描')
+        records[identifier] = item
     units, grouped = {}, set()
     library = document.get('video_library')
     for group in library.get('groups', []) if isinstance(library, dict) else []:
@@ -61,16 +64,19 @@ def units_from(document):
         key = group.get('work_key', group.get('tag_key', ''))
         if not isinstance(key, str) or not re.fullmatch(r'[0-9a-f]{64}', key):
             continue
-        files = [records[media_id(file['path'])] for file in group.get('files', [])
-                 if media_id(file['path']) in records and records[media_id(file['path'])]['kind'] == '视频']
+        files = []
+        for member in group.get('files', []):
+            identifier = media_id(member['path'])
+            file = records.get(identifier)
+            if file and file['kind'] == '视频':
+                files.append((identifier, file))
         if not files:
             continue
         unit = units.setdefault('movie:' + key, {'id': 'movie:' + key, 'kind': '电影',
             'title': str(group.get('title', '未命名影片')), 'files': [], 'preview': group.get('poster', '')})
         edition = str(group.get('edition', ''))
         edition_key = hashlib.sha256(edition.encode('utf-8')).hexdigest()[:8]
-        for file in files:
-            identifier = media_id(file['path'])
+        for identifier, file in files:
             if identifier in grouped:
                 raise ValueError('影片分组含重复文件，请重新扫描或核对分组')
             grouped.add(identifier)
@@ -101,8 +107,9 @@ class UserCatalog:
     def _read(self):
         return validate_users(read_json(self.root, NAME, {'version': 1, 'users': {}, 'assignments': {}}, MAX_BYTES))
 
-    def _snapshot(self, values):
-        units = units_from(self.document())
+    def _snapshot(self, values, units=None):
+        if units is None:
+            units = units_from(self.document())
         context = [(unit['id'], unit['title'], unit['files'], unit.get('month'), unit.get('date_source')) for unit in units]
         revision = hashlib.sha256(json.dumps([values, context], ensure_ascii=False, sort_keys=True).encode('utf-8')).hexdigest()
         counts = collections.Counter(values['assignments'].values())
@@ -128,10 +135,12 @@ class UserCatalog:
 
     @staticmethod
     def _selected(snapshot, ids):
-        available = {item['id']: item for item in snapshot['items']}
         if (not isinstance(ids, list) or not 1 <= len(ids) <= 200
-                or any(not isinstance(key, str) or key not in available for key in ids)
-                or len(set(ids)) != len(ids)):
+                or any(not isinstance(key, str) for key in ids)):
+            raise ValueError('请选择 1–200 项当前报告的照片或电影')
+        wanted = set(ids)
+        available = {item['id']: item for item in snapshot['items'] if item['id'] in wanted}
+        if len(available) != len(ids):
             raise ValueError('请选择 1–200 项当前报告的照片或电影')
         return [available[key] for key in ids]
 
@@ -170,7 +179,8 @@ class UserCatalog:
             if len(json.dumps(values, ensure_ascii=False).encode('utf-8')) > MAX_BYTES:
                 raise ValueError('用户分类资料超过大小上限')
             write_json(self.root, NAME, values)
-            return self._snapshot(values)
+            # 锁内仅修改归属。复用刚核对的分组，重新计算归属、计数和版本，下一次请求仍读取最新报告。
+            return self._snapshot(values, snapshot['items'])
 
     def plan(self, organization, payload, *, apply=False):
         from media_scan import safe_segment

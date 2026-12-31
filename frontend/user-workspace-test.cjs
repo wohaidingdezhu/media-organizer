@@ -37,7 +37,17 @@ const dom = new JSDOM(source, {
       if (!options?.body) return failRefresh ? reply({error: '分类读取中断'}, false) : reply(data);
       const payload = JSON.parse(options.body);
       calls.push(payload);
-      if (payload.action === 'assign') return new Promise(resolve => { finishAssign = () => resolve(reply(data)); });
+      if (payload.action === 'assign') return new Promise((resolve, reject) => {
+        finishAssign = (alter = null) => {
+          finishAssign = null;
+          if (alter instanceof Error) return reject(alter);
+          const username = data.users.find(user => user.id === payload.user_id)?.name || '未分配';
+          const updated = {...data, revision: data.revision + '-saved', items: data.items.map(item =>
+            payload.ids.includes(item.id) ? {...item, user_id: payload.user_id, username} : item)};
+          if (!alter) data = updated;
+          resolve(reply(alter ? alter(updated) : updated));
+        };
+      });
       if (payload.action === 'plan-preview' && delayPreview) {
         // 模拟已经发出的旧请求，即便客户端取消也可能迟到。
         return new Promise((resolve, reject) => pending.push({
@@ -91,12 +101,17 @@ async function verify() {
   node('user-select-page').click();
   await until(() => node('user-selected').textContent.includes('已勾选 2'), 'batch selection');
   assert(node('user-assign').disabled, 'picking items must not default to clearing their owner');
+  assert(node('user-plan').disabled);
+  assert.match(node('user-selected').textContent, /1 项未分配/);
   node('user-assign').click();
   assert.equal(calls.length, 1);
   change('assign-user', 'u');
   await until(() => !node('user-assign').disabled, 'explicit assignment enables saving');
   node('user-assign').click();
+  node('user-assign').click();
   await until(() => finishAssign && node('user-assign').disabled, 'assignment shows the waiting state');
+  assert.match(node('user-assign').textContent, /正在保存 2 项/);
+  assert.equal(calls.filter(call => call.action === 'assign').length, 1);
   finishAssign();
   await until(() => !node('user-assign').disabled, 'assign without clearing selection');
   assert.deepEqual(calls[1].ids, [photo.id, movie.id]);
@@ -106,6 +121,7 @@ async function verify() {
   await until(() => node('user-plan-dialog').open || node('user-error').textContent, 'preview opens the plan');
   assert(node('user-plan-dialog').open, node('user-error').textContent || errors.join(' '));
   assert.equal(calls[2].photo_layout, 'year');
+  assert.equal(calls[2].revision, 'r-saved');
   assert(node('user-plan-items').textContent.includes(photo.files[0].path));
   node('user-plan-save').click();
   node('user-plan-save').click();
@@ -222,12 +238,48 @@ async function verify() {
   await until(() => !node('user-plan-dialog').open, 'close uncertain save');
   change('assign-user', 'unassigned');
   await until(() => node('user-assign').textContent.includes('解除'), 'explicit unassignment');
+  // 电影被筛选隐藏，仍要核对跨页勾选的全部分段。异常回执和网络中断均不得当成成功。
+  for (const fault of [
+    new Error('连接中断'),
+    result => ({...result, items: undefined}),
+    result => ({...result, items: result.items.slice(0, -1)}),
+    result => ({...result, items: [...result.items, result.items.at(-1)]}),
+    result => ({...result, items: [...result.items.slice(0, -1), film]}),
+    result => {
+      result.items.at(-1).files = film.files.slice().reverse();
+      return result;
+    },
+  ]) {
+    node('user-assign').click();
+    await until(() => finishAssign, 'attempt to save assignment');
+    finishAssign(fault);
+    await until(() => node('user-error').textContent.includes('刷新分类'), 'uncertain assignment');
+    assert(!node('user-notice').textContent.includes('已保存'));
+    assert(node('user-assign').disabled && node('user-plan').disabled);
+    assert.match(node('user-selected').textContent, /103 项.*200 个文件/);
+    node('user-assign-refresh').click();
+    await until(() => !node('user-assign').disabled && !node('user-plan').disabled, 'retry after refresh');
+    assert(!node('user-assign-refresh'));
+    assert.equal(node('assign-user').value, 'unassigned');
+  }
   node('user-assign').click();
-  await until(() => calls.at(-1).action === 'assign', 'unassign request');
+  await until(() => finishAssign && calls.at(-1).action === 'assign', 'unassign request');
   assert.equal(calls.at(-1).user_id, '');
   assert.equal(calls.at(-1).ids.length, 103);
   finishAssign();
   await until(() => !node('user-refresh').disabled, 'unassign complete');
+  assert.equal(node('assign-user').value, '', 'do not carry unassignment into the next batch');
+  assert.match(node('user-selected').textContent, /103 项未分配/);
+  assert(node('user-plan').disabled && node('user-assign').disabled);
+  data = {...data, revision: 'mixed', items: [{...film, user_id: 'mixed', username: '归属不一致'}, photo]};
+  node('user-reset').click();
+  node('user-refresh').click();
+  await until(() => cards().length === 2 && !node('user-refresh').disabled, 'regrouped film');
+  node('user-select-page').click();
+  change('media-kind', '照片');
+  await until(() => cards().length === 1 && node('user-selected').textContent.includes('已勾选 2'), 'hide mixed movie');
+  assert.match(node('user-selected').textContent, /1 项未分配或归属不一致/);
+  assert(node('user-plan').disabled);
   assert.deepEqual(errors, []);
 }
 
