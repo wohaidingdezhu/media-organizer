@@ -27,8 +27,8 @@ def expand(operations, job):
             or job.get('bundle') or job.get('status') not in {'running', 'complete', 'stopped', 'cancelled'}
             or type(job.get('total')) is not int or not 201 <= job['total'] <= MAX_QUEUE
             or not isinstance(job.get('batch_ids'), list) or not 2 <= len(job['batch_ids']) <= MAX_QUEUE
-            or len(set(job['batch_ids'])) != len(job['batch_ids'])
-            or any(not isinstance(key, str) or not re.fullmatch('[0-9a-f]{24}', key) for key in job['batch_ids'])):
+            or any(not isinstance(key, str) or not re.fullmatch('[0-9a-f]{24}', key) for key in job['batch_ids'])
+            or len(set(job['batch_ids'])) != len(job['batch_ids'])):
         raise ValueError('分批任务记录无效')
     result = json.loads(json.dumps(job))
     result['items'], result['planned_items'] = [], []
@@ -38,6 +38,9 @@ def expand(operations, job):
         if (child.get('queue_parent') != job['id'] or child.get('queue') or not child.get('planned_items')
                 or child.get('mode') != 'copy' or child.get('quick') is not True or child.get('bundle')):
             raise ValueError('分批任务与子批次不一致')
+        if child['status'] == 'complete' and (len(child['items']) != child['total']
+                                               or any(item['status'] != 'success' for item in child['items'])):
+            raise ValueError('子批次标记为完成，但缺少完整的成功记录，请先核对副本')
         result['items'].extend(child['items'])
         result['planned_items'].extend(child['planned_items'])
         done += child['status'] == 'complete'

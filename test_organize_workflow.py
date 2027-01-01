@@ -220,8 +220,67 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(answers[0]['warnings'], [])
         self.assertEqual(answers[0]['jobs'][0]['id'], job['id'])
 
-    def test_reopened_queue_history_does_not_expand_parent_twice(self):
+    def test_cancelled_queue_history_reuses_validated_children_across_viewers(self):
         report, document, plan, _, ops = self.batch_sample()
+        reopened = FileOperations(report, MediaActions(document), lambda: plan)
+        preview = ops.quick_preview(str(self.destination), True)
+        queued = []
+        with mock.patch('file_operations.threading.Thread.start', autospec=True, side_effect=queued.append):
+            job = ops.start(preview['token'])
+        try:
+            before = reopened.history()['jobs'][0]
+            self.assertEqual(before['status'], 'running')
+            self.assertFalse(before['stop_requested'])
+            ops.request_stop(job['id'])
+            self.assertTrue(reopened.history()['jobs'][0]['stop_requested'])
+            self.assertFalse(before['stop_requested'])
+        finally:
+            queued[0].run()
+        for viewer in (ops, reopened):
+            with mock.patch.object(viewer, '_read_job', wraps=viewer._read_job) as reading:
+                history = viewer.history()
+            reads = [call.args[0] for call in reading.call_args_list]
+            self.assertEqual(reads.count(job['id']), 1)
+            # 若文件名排序先遇到子批次，允许先读一次定位主任务，再在主任务内核对。
+            self.assertEqual(len(reads), 1 + len(job['batch_ids']) + int(min(job['batch_ids']) < job['id']))
+            self.assertEqual(history['warnings'], [])
+            self.assertEqual(history['record_count'], 1)
+            self.assertEqual(history['jobs'][0]['status'], 'cancelled')
+            self.assertEqual(len(history['jobs'][0]['planned_items']), 202)
+            self.assertFalse(history['jobs'][0]['items'])
+        self.assertFalse(list(self.destination.iterdir()))
+
+    def test_incomplete_success_record_blocks_recopy_in_both_queue_orders(self):
+        _, _, _, _, ops = self.batch_sample(1)
+        for parent_id in ('1' * 24, 'e' * 24):
+            with self.subTest(parent=parent_id):
+                parent = dict(id=parent_id, mode='copy', quick=True, queue=True, total=201,
+                              batch_ids=['5' * 24, '6' * 24], items=[], status='complete')
+                ops._save_job(parent)
+                for key, count in zip(parent['batch_ids'], (200, 1)):
+                    planned = [dict(path=str(self.source / f'{key}-{i}.jpg'),
+                                    target=str(self.destination / f'{key}-{i}.jpg')) for i in range(count)]
+                    child = dict(id=key, queue_parent=parent_id, mode='copy', quick=True, status='complete',
+                                 total=count, planned_items=planned,
+                                 items=[dict(item, status='success') for item in planned])
+                    ops._save_job(child)
+                with mock.patch.object(ops, '_read_job', wraps=ops._read_job) as reading:
+                    history = ops.history()
+                self.assertEqual(len(history['handled']['copy']), 201)
+                self.assertFalse(history['warnings'])
+                self.assertEqual(reading.call_count, 3 if parent_id < '5' * 24 else 4)
+                for results in ([], [dict(planned[0], status='failed')]):
+                    ops._save_job(dict(child, items=results))
+                    history = ops.history()
+                    self.assertTrue(history['warnings'])
+                    self.assertFalse(history['jobs'])
+                    with self.assertRaisesRegex(ValueError, '操作记录'):
+                        ops.quick_preview(str(self.destination), True)
+                (ops.operation_root / 'operations' / (parent_id + '.json')).unlink()
+        self.assertFalse(list(self.destination.iterdir()))
+
+    def test_history_warns_about_unlisted_child_without_losing_valid_queue(self):
+        report, _, _, _, ops = self.batch_sample()
         preview = ops.quick_preview(str(self.destination), True)
         queued = []
         with mock.patch('file_operations.threading.Thread.start', autospec=True, side_effect=queued.append):
@@ -230,18 +289,17 @@ class WorkflowTests(unittest.TestCase):
             ops.request_stop(job['id'])
         finally:
             queued[0].run()
-        reopened = FileOperations(report, MediaActions(document), lambda: plan)
-        with mock.patch.object(reopened, '_read_job', wraps=reopened._read_job) as reading:
-            history = reopened.history()
-        reads = [call.args[0] for call in reading.call_args_list]
-        self.assertEqual(reads.count(job['id']), 1, 'history reloaded and expanded the same parent journal')
-        for child in job['batch_ids']:
-            self.assertEqual(reads.count(child), 2, 'validate each child once through its parent and once as a history entry')
-        self.assertEqual(history['warnings'], [])
-        self.assertEqual(history['record_count'], 1)
-        self.assertEqual(history['jobs'][0]['status'], 'cancelled')
-        self.assertEqual(len(history['jobs'][0]['planned_items']), 202)
-        self.assertFalse(history['jobs'][0]['items'])
+        journal = report / 'operations' / (job['batch_ids'][0] + '.json')
+        child = json.loads(journal.read_text(encoding='utf-8'))
+        for key in ('0' * 24, 'f' * 24):
+            ops._save_job(dict(child, id=key))
+        history = ops.history()
+        self.assertEqual([entry['id'] for entry in history['jobs']], [job['id']])
+        self.assertEqual(len(history['warnings']), 2)
+        for key in ('0' * 24, 'f' * 24):
+            self.assertTrue(any(key in warning for warning in history['warnings']))
+        with self.assertRaisesRegex(ValueError, '操作记录'):
+            ops.quick_preview(str(self.destination), True)
         self.assertFalse(list(self.destination.iterdir()))
 
     def test_terminal_queue_state_waits_for_snapshot_lock_in_success_and_failure(self):
