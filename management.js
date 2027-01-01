@@ -348,6 +348,8 @@ async function previewOperation(mode,bundle=false,photoBundle=false,quick=false,
     const route=quick?'api/operations/quick-preview':'api/operations/preview';
     const result=await Promise.race([api(route,payload),cancelled]);
     if(result===abandoned||revision!==executionCheckRevision||!executionChecking)return {cancelled:true};
+    if(mode==='trash')verifyTrashPreview(result,payload.ids,mediaIds);
+    else if(result?.mode!==mode)throw Error('预览操作与请求不一致，请重新核对清单。');
     executionChecking=false;
     clearExecutionWait();
     const selectionIds=quick||explicitIds?null:payload.ids;

@@ -451,6 +451,23 @@ async function verifyCancellablePreviewWait() {
     await until(() => !node('execution').open && !dom.window.eval('saving'), 'failed check releases controls');
     assert(node('error').textContent.includes('模拟磁盘断连'));
     assert.equal(dom.window.eval('JSON.stringify([...selected])'), before);
+    // 用相同数量的错误结果和跨页缺项重放预览，不允许确认或丢掉原勾选。
+    const batch = items.slice(0,200);
+    for (const wrong of [
+      {items:batch.slice(0,199), bytes:199*12},
+      {items:[...batch.slice(0,199), items[200]]},
+      {items:[...batch.slice(0,199), {...batch[199], path:items[200].path}]},
+      {items:[...batch.slice(0,199), batch[0]]},
+      {mode:'copy'}, {bytes:1}, {token:' '},
+    ]) {
+      node('trash-files').click();
+      ui.finish({mode:'trash',token:'mismatch',items:batch,bytes:200*12,...wrong});
+      await until(() => !dom.window.eval('saving'), 'check completed');
+      assert(!node('execution').open && !dom.window.eval('executionPreview'), 'invalid preview must not be confirmable');
+      assert(node('error').textContent.includes('清单'));
+      assert.equal(dom.window.eval('JSON.stringify([...selected])'), before);
+      node('execution-start').click();
+    }
     node('trash-files').click();
     ui.finish();
     await until(() => node('execution').open && !dom.window.eval('saving'), 'explicit retry reaches confirmation');

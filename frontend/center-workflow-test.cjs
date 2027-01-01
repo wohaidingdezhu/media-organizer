@@ -30,6 +30,7 @@ console.on('jsdomError', error => errors.push(error.message));
 let finishCover;
 let playerReleases = 0;
 let dismissed = false;
+let wrongPreview = true;
 const dom = new JSDOM(source, {
   url: 'http://127.0.0.1:43210/generated/center.html#photos', runScripts: 'dangerously', virtualConsole: console,
   beforeParse(window) {
@@ -52,8 +53,11 @@ const dom = new JSDOM(source, {
               dismissed_similar: dismissed ? similar.map(group => ({...group, decision: 'not_similar'})) : [], warnings: []}});
         case 'api/media/cover':
           return new Promise(resolve => { finishCover = () => resolve(reply({preview: 'previews/repaired.png'})); });
-        case 'api/operations/preview':
-          return reply({token: 'sample-only', items: payload.ids.map(id => ({path: exact[0].files.find(file => file.id === id).path}))});
+        case 'api/operations/preview': {
+          const rows = payload.ids.map(id => ({...exact[0].files.find(file => file.id === id)}));
+          if (wrongPreview) rows.at(-1).path = photos[0].files[0].path;
+          return reply({mode:'trash', token:'sample-only', bytes:20*rows.length, items:rows});
+        }
         default: throw Error('Unexpected endpoint ' + route);
       }
     };
@@ -138,6 +142,14 @@ async function run() {
   const preview = calls.find(call => call.route === 'api/operations/preview');
   assert.equal(preview.payload.ids.length, 104);
   assert(!preview.payload.ids.includes(photos[0].files[0].id));
+  await until(() => confirmation.querySelector('[role="status"]').textContent.includes('清单'), 'keeper path mismatch detected');
+  assert(button(confirmation,'确认删除').disabled);
+  assert.equal(confirmation.querySelectorAll('li').length, 0);
+  wrongPreview = false;
+  button(confirmation,'重新检查').click();
+  await until(() => !button(confirmation,'确认删除').disabled, 'retry reaches confirmation');
+  assert.equal(confirmation.querySelectorAll('li').length,104);
+  assert.deepEqual(calls.filter(call=>call.route==='api/operations/preview').at(-1).payload.ids,preview.payload.ids);
   button(confirmation, '取消').click();
   assert(!calls.some(call => call.route === 'api/operations/start'));
   await until(() => button(element('center-content'), '相似照片 · 1'), 'review restored');

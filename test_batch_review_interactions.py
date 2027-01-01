@@ -148,7 +148,7 @@ class BatchProgressTests(unittest.TestCase):
 (async()=>{
 let resolvePreview,refreshed=0,elapsed,clock=0;const body=new E();
 Object.assign(scope,{Date:{now:()=>clock},document:{body,createElement:t=>new E(t),querySelector:()=>null},clearTimeout(){},setTimeout(fn){elapsed=fn;return 1;},fetch:async(path)=>{requests.push(path);return new Promise(resolve=>resolvePreview=()=>resolve({ok:true,json:async()=>({token:'late',items:[{path:a.path}]})}));}});
-vm.runInContext(fs.readFileSync(root+'/report_actions.js','utf8'),scope);scope.reportTrashOpen([a.id],()=>refreshed++);
+vm.runInContext(fs.readFileSync(root+'/report_actions.js','utf8'),scope);scope.reportTrashOpen([a.id],()=>refreshed++,'',{idsByPath:scope.mediaIds});
 const dialog=body.children[0],message=dialog.children[1].children[0],buttons=dialog.children.at(-1).children;
 assert(message.textContent.includes('尚未删除'));clock=8000;elapsed();assert(message.textContent.includes('8 秒'));assert(buttons[2].disabled);
 buttons[0].onclick();const text=message.textContent;resolvePreview();await new Promise(setImmediate);assert(!dialog.isConnected);assert.equal(message.textContent,text);assert(buttons[2].disabled);assert.equal(refreshed,1);assert.equal(requests.length,1);
@@ -159,8 +159,8 @@ buttons[0].onclick();const text=message.textContent;resolvePreview();await new P
         self.node(r'''
 (async()=>{
 let fail=true,resolveRetry;const ids=Array.from({length:104},(_,n)=>(n+1).toString(16).padStart(64,'0')),body=new E();
-Object.assign(scope,{document:{body,createElement:t=>new E(t),querySelector:()=>null},clearTimeout(){},fetch:async(path,options)=>{requests.push({path,body:JSON.parse(options.body)});if(fail)return {ok:false,json:async()=>({error:'磁盘未连接'})};return new Promise(resolve=>resolveRetry=()=>resolve({ok:true,json:async()=>({token:'ready',bytes:832*1073741824,items:ids.map((id,n)=>({path:'C:\\generated\\'+n+'.mp4'}))})}));}});
-vm.runInContext(fs.readFileSync(root+'/report_actions.js','utf8'),scope);scope.reportTrashOpen(ids);await new Promise(setImmediate);
+Object.assign(scope,{document:{body,createElement:t=>new E(t),querySelector:()=>null},clearTimeout(){},fetch:async(path,options)=>{requests.push({path,body:JSON.parse(options.body)});if(fail)return {ok:false,json:async()=>({error:'磁盘未连接'})};return new Promise(resolve=>resolveRetry=()=>resolve({ok:true,json:async()=>({mode:'trash',token:'ready',bytes:832*1073741824,items:ids.map((id,n)=>({id,bytes:8*1073741824,path:'C:\\generated\\'+n+'.mp4'}))})}));}});
+vm.runInContext(fs.readFileSync(root+'/report_actions.js','utf8'),scope);scope.reportTrashOpen(ids,null,'',{idsByPath:Object.fromEntries(ids.map((id,n)=>['C:\\generated\\'+n+'.mp4',id]))});await new Promise(setImmediate);
 const dialog=body.children[0],buttons=dialog.children.at(-1).children,retry=buttons.find(b=>b.textContent==='重新检查');assert(!retry.hidden);assert(buttons[2].disabled);fail=false;
 const checking=retry.onclick();await retry.onclick();assert.equal(requests.length,2);resolveRetry();await checking;assert(!buttons[2].disabled);assert(retry.hidden);assert(dialog.children[1].children[0].textContent.includes('832.0 GB'));assert.equal(requests.filter(r=>r.path.endsWith('/start')).length,0);assert.deepEqual(requests[1].body.ids,ids);
 })().catch(e=>{console.error(e);process.exitCode=1;});
@@ -170,8 +170,8 @@ const checking=retry.onclick();await retry.onclick();assert.equal(requests.lengt
         self.node(r'''
 (async()=>{
 const body=new E();let poll,status='running',stopCalls=0;
-Object.assign(scope,{document:{body,createElement:t=>new E(t),querySelector:()=>null},clearTimeout(){},setTimeout(fn){poll=fn;return 1;},fetch:async(path)=>{requests.push(path);if(path.endsWith('/stop'))stopCalls++;return {ok:true,json:async()=>path.endsWith('/preview')?{token:'ready',bytes:16*1073741824,items:[{path:a.path},{path:b.path}]}:path.endsWith('/start')?{id:'a'.repeat(24)}:path.endsWith('/stop')?{}:{id:'a'.repeat(24),mode:'trash',status,total:2,items:[{path:a.path,status:'success'},{path:b.path,status:status==='running'?'processing':'cancelled'}]}};}});
-vm.runInContext(fs.readFileSync(root+'/report_actions.js','utf8'),scope);scope.reportTrashOpen([a.id,b.id]);await new Promise(setImmediate);
+Object.assign(scope,{document:{body,createElement:t=>new E(t),querySelector:()=>null},clearTimeout(){},setTimeout(fn){poll=fn;return 1;},fetch:async(path)=>{requests.push(path);if(path.endsWith('/stop'))stopCalls++;return {ok:true,json:async()=>path.endsWith('/preview')?{mode:'trash',token:'ready',bytes:16*1073741824,items:[a,b].map(item=>({...item,bytes:8*1073741824}))}:path.endsWith('/start')?{id:'a'.repeat(24)}:path.endsWith('/stop')?{}:{id:'a'.repeat(24),mode:'trash',status,total:2,items:[{path:a.path,status:'success'},{path:b.path,status:status==='running'?'processing':'cancelled'}]}};}});
+vm.runInContext(fs.readFileSync(root+'/report_actions.js','utf8'),scope);scope.reportTrashOpen([a.id,b.id],null,'',{idsByPath:scope.mediaIds});await new Promise(setImmediate);
 const dialog=body.children[0],content=dialog.children[1],buttons=dialog.children.at(-1).children,message=content.children[0],meter=content.children.find(n=>n.tagName==='PROGRESS');await buttons[2].onclick();assert(message.textContent.includes('1/2'));assert(message.textContent.includes('50%'));assert(message.textContent.includes(b.path));assert.equal(meter.value,1);assert.equal(meter.max,2);assert(!meter.hidden);
 await buttons[1].onclick();await buttons[1].onclick();assert.equal(stopCalls,1);await poll();assert(message.textContent.includes('正在安全停止'));
 status='cancelled';await poll();assert(message.textContent.includes('完成 1/2'));assert(!buttons[0].disabled);assert(buttons[2].disabled);assert.equal(requests.filter(p=>p.endsWith('/start')).length,1);

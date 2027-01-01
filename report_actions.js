@@ -10,6 +10,10 @@ function reportOverlay(open){
   const link=document.querySelector?.('nav[aria-label="报告导航"] a');
   if(link)window.parent.postMessage({type:'media-overlay',open},new URL(link.href).origin);
 }
+function validTrashIds(ids) {
+  return Array.isArray(ids) && ids.length > 0 && ids.length <= 200 && new Set(ids).size === ids.length &&
+    ids.every(id => typeof id === 'string' && /^[0-9a-f]{64}$/.test(id));
+}
 async function reportResumeTrash(identifier,onClose,onStatus=()=>{},beforeOpen=()=>{},isCurrent=()=>true){
   try{
     const response=await fetch('api/operations/'+identifier+'/remaining'),result=await response.json();
@@ -17,11 +21,18 @@ async function reportResumeTrash(identifier,onClose,onStatus=()=>{},beforeOpen=(
     if(!response.ok)throw Error(result.error||'无法读取未处理项');
     if(result.mode!=='trash'||!Array.isArray(result.ids))throw Error('操作记录不匹配');
     if(!result.ids.length){onStatus('没有可继续的未处理文件。已完成或结果需核对的项目不会重新提交。');return;}
-    beforeOpen();reportTrashOpen(result.ids,onClose,'继续核对未开始或安全取消的文件；跳过 '+(result.skipped||[]).length+' 项。仍需重新确认。');
+    const entries = Object.entries(result.ids_by_path || {});
+    const listed = new Set(entries.map(([, id]) => id));
+    if (!validTrashIds(result.ids) || entries.length !== result.ids.length ||
+        entries.some(([path]) => !path) || !result.ids.every(id => listed.has(id)))
+      throw Error('未处理文件清单不一致，请刷新操作记录后核对。');
+    beforeOpen();
+    reportTrashOpen(result.ids,onClose,'继续核对未开始或安全取消的文件；跳过 '+(result.skipped||[]).length+' 项。仍需重新确认。',
+      {idsByPath:result.ids_by_path});
   }catch(error){if(isCurrent())onStatus(error.message);}
 }
 function reportTrashProgress(identifier,onClose){
-  if(typeof identifier==='string'&&/^[0-9a-f]{24}$/.test(identifier))reportTrashOpen([],onClose,'',identifier);
+  if(typeof identifier==='string'&&/^[0-9a-f]{24}$/.test(identifier))reportTrashOpen([],onClose,'',{existingJob:identifier});
 }
 async function reportRequest(path, body) {
   const options = body === undefined ? {} :
@@ -57,10 +68,11 @@ function openReportDialog(kind, state, actions, onCancel, onClose) {
   };
 }
 
-function reportTrashOpen(ids, onClose, summary='', existingJob='') {
-  if (existingJob ? !/^[0-9a-f]{24}$/.test(existingJob) : !Array.isArray(ids) || ids.length < 1 || ids.length > 200
-    || new Set(ids).size !== ids.length || ids.some(id => !/^[0-9a-f]{64}$/.test(id))) return;
+function reportTrashOpen(ids, onClose, summary='', {existingJob='', idsByPath} = {}) {
+  if (existingJob ? !/^[0-9a-f]{24}$/.test(existingJob) : !validTrashIds(ids)) return;
 
+  // 重新检查沿用弹窗打开时的范围，不跟随外部列表的后续改动。
+  ids = ids.slice();
   const state = {monitoring:!!existingJob, status:'', rows:[], summary,
     progress:{total:ids.length, completed:0, visible:false}, running:false, stopAllowed:false, stopLocked:false,
     canConfirm:false, canResume:false, retry:false, returning:false, resuming:false};
@@ -132,13 +144,20 @@ function reportTrashOpen(ids, onClose, summary='', existingJob='') {
     };
     waiting();
     try {
+      // 旧版海报墙只传文件标识。只在缺少原路径索引时补读，关闭后不再创建预览。
+      if (!idsByPath) {
+        idsByPath = (await reportRequest('api/media')).ids_by_path;
+        if (closed) return;
+        if (!idsByPath) throw Error('无法核对文件清单，请刷新后重试。');
+      }
       const result = await reportRequest('api/operations/preview', {mode:'trash', ids});
       if (closed) return;
-      preview = result;
+      verifyTrashPreview(result, ids, idsByPath);
       const amount = bytes(result.bytes);
       state.status = result.items.length + ' 个文件' + (amount ? ' · '+amount : '') + '将移到系统回收站，可以恢复。';
       state.rows = result.items.map(item => item.path);
-      state.canConfirm = Boolean(result.token);
+      preview = result;
+      state.canConfirm = true;
     } catch (error) {
       if (!closed) {
         state.status = error.message + '；所选文件已保留，处理原因后可重新检查。';
@@ -155,7 +174,7 @@ function reportTrashOpen(ids, onClose, summary='', existingJob='') {
     close() { if (!state.running || existingJob) dialog.close(); },
     retry: checkPreview,
     async confirm() {
-      if (closed || state.running || !preview?.token) return;
+      if (closed || state.running || !state.canConfirm || !preview?.token) return;
       const token = preview.token;
       preview = null;
       Object.assign(state, {running:true, canConfirm:false, rows:[], status:'正在提交…'});
@@ -164,6 +183,7 @@ function reportTrashOpen(ids, onClose, summary='', existingJob='') {
       try {
         const started = await reportRequest('api/operations/start', {token});
         if (closed) return;
+        if (typeof started?.id !== 'string' || !/^[0-9a-f]{24}$/.test(started.id)) throw Error('未收到有效的操作编号');
         jobId = started.id;
         state.stopAllowed = true;
         await poll();
@@ -238,8 +258,8 @@ function focusReportSection(){
   }
   if(section.id==='similar')pageReportPairs(section);
 }
-function reportActionOpen(action, ids, onClose, summary='', onReview) {
-  if (action === 'delete') return reportTrashOpen(ids,onClose,summary);
+function reportActionOpen(action, ids, onClose, {summary='', onReview, idsByPath} = {}) {
+  if (action === 'delete') return reportTrashOpen(ids,onClose,summary,{idsByPath});
   if (action !== 'compare' || !Array.isArray(ids) || ids.length !== 2 || ids[0] === ids[1]
     || ids.some(id => !/^[0-9a-f]{64}$/.test(id))) return;
 
@@ -251,7 +271,7 @@ function reportActionOpen(action, ids, onClose, summary='', onReview) {
       if (closed || state.saving || !file.canTrash) return;
       handoff = true;
       dialog.close();
-      reportTrashOpen([file.id],onClose);
+      reportTrashOpen([file.id],onClose,'',{idsByPath:{[file.path]: file.id}});
     },
     async decide(decision) {
       if (closed || state.saving || !state.review) return;
@@ -303,7 +323,7 @@ async function addReportFileActions(){
       const control=document.createElement('button');control.textContent=label;control.style.cssText='margin:6px;padding:7px 12px;cursor:pointer';
       control.setAttribute('aria-label',label+' '+paths.map(path=>path.split(/[\\/]/).pop()).join('、'));
       control.disabled=action==='delete'&&!catalog.available;
-      control.onclick=()=>reportActionOpen(action,paths.map(path=>ids[path]));parent.append(control);
+      control.onclick=()=>reportActionOpen(action,paths.map(path=>ids[path]),null,{idsByPath:ids});parent.append(control);
     };
     for(const group of document.querySelectorAll('#duplicates details')){
       const paths=[];

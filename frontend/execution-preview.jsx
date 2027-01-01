@@ -2,6 +2,30 @@ import React, {useMemo} from 'react';
 import {flushSync} from 'react-dom';
 import {createRoot} from 'react-dom/client';
 
+/**
+ * 回收站预览不会像整组复制那样展开文件。只有请求和回执逐项一致，才可显示确认按钮。
+ * @param {{mode: string, token: string, bytes: number, items: {id: string, path: string, bytes: number}[]}} preview
+ * @param {string[]} ids
+ * @param {Record<string, string>} idsByPath
+ */
+export function verifyTrashPreview(preview, ids, idsByPath) {
+  const mismatch = '回收站预览与勾选清单不一致，未执行清理。请重新核对。';
+  if (preview?.mode !== 'trash' || typeof preview.token !== 'string' || !preview.token.trim() ||
+      !Array.isArray(preview.items) || preview.items.length !== ids.length ||
+      !ids.length || ids.length > 200 || new Set(ids).size !== ids.length) throw Error(mismatch);
+  const paths = new Set();
+  let bytes = 0;
+  for (const [index, item] of preview.items.entries()) {
+    if (!item || item.id !== ids[index] || !/^[0-9a-f]{64}$/.test(item.id) ||
+        typeof item.path !== 'string' || !item.path || paths.has(item.path) ||
+        idsByPath?.[item.path] !== item.id ||
+        !Number.isSafeInteger(item.bytes) || item.bytes < 0) throw Error(mismatch);
+    paths.add(item.path);
+    bytes += item.bytes;
+  }
+  if (!Number.isSafeInteger(bytes) || bytes !== preview.bytes) throw Error(mismatch);
+}
+
 export function executionSummary(preview) {
   const totals = new Map();
   if (preview.quick) for (const item of preview.items) {

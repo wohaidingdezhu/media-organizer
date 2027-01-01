@@ -123,7 +123,7 @@ function canTrash(ids){return !busy&&!centerStale&&mediaAccess.available&&!catal
 function openFileReview(action,ids,summary='',onReview){
   if(busy)return;if(action==='delete'&&!canTrash(ids))return;if(action==='delete'&&$('media-detail').open)$('media-detail').close();
   if(action==='compare'&&(ids.length!==2||ids.some(id=>byFile.get(id)?.kind!=='photo')))return;
-  reportActionOpen(action,ids,load,summary,onReview);
+  reportActionOpen(action,ids,load,{summary,onReview,idsByPath:mediaAccess.ids_by_path});
 }
 const pendingMediaActions=new Set();
 function canOpenFile(file,action='open'){return !busy&&!centerStale&&mediaAccess.available&&!catalog.restored&&mediaAccess.ids_by_path[file.path]===file.id&&!pendingMediaActions.has(action+':'+file.id);}

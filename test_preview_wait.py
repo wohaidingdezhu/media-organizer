@@ -13,7 +13,8 @@ const pending=[];scope.api=(route,body)=>new Promise((resolve,reject)=>{pending.
 scope.selected=new Set(Array.from({length:200},(_,i)=>(i+1).toString(16).padStart(64,'0')));
 const picks=[...scope.selected];
 const reply=(token='new')=>({mode:'trash',token,bytes:200*1073741824,
- items:picks.map((id,index)=>({id,path:(index%2?'C:\\generated\\video.mp4':'/generated/photo.jpg')+index}))});
+ items:picks.map((id,index)=>({id,bytes:1073741824,path:(index%2?'C:\\generated\\video.mp4':'/generated/photo.jpg')+index}))});
+for(const item of reply().items)scope.mediaIds[item.path]=item.id;
 '''
 
 DUPLICATE_SETUP = r'''

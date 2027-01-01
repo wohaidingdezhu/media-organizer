@@ -287,7 +287,7 @@ const fs=require('fs'),vm=require('vm');
 class Element{constructor(tag,text){this.tag=tag;this.tagName=tag.toUpperCase();this.textContent=text||'';this.children=[];this.value='/generated/copies';this.checked=true;}append(...items){this.children.push(...items);}replaceChildren(...items){this.children=items;}showModal(){this.open=true;}}
 const nodes=new Map(),$=id=>{if(!nodes.has(id))nodes.set(id,new Element('div'));return nodes.get(id);};
 let payload;
-const scope={$,make:(tag,cls,text)=>new Element(tag,text),operating:false,saving:false,selected:new Set(['photo']),error(){},render(){},fileSize:n=>String(n),api:async(route,body)=>{payload=body;return {items:[{path:'/generated/IMG.MOV',target:'/generated/copies/IMG.MOV',role:'配对视频候选'}],bytes:1,bundle_kind:'photo',bundles:[{title:'IMG',counts:{'照片':1,'RAW':1,'配对视频候选':1,'XMP':1,'AAE':1}}],skipped:[{path:'/generated/IMG.jpeg',reason:'配对不明确'}]};}};
+const scope={$,make:(tag,cls,text)=>new Element(tag,text),operating:false,saving:false,selected:new Set(['photo']),error(){},render(){},fileSize:n=>String(n),api:async(route,body)=>{payload=body;return {mode:'copy',items:[{path:'/generated/IMG.MOV',target:'/generated/copies/IMG.MOV',role:'配对视频候选'}],bytes:1,bundle_kind:'photo',bundles:[{title:'IMG',counts:{'照片':1,'RAW':1,'配对视频候选':1,'XMP':1,'AAE':1}}],skipped:[{path:'/generated/IMG.jpeg',reason:'配对不明确'}]};}};
 const path=require('path'),{mountTestExecutionPreview,mountTestExecutionControls}=require(path.join(path.dirname(process.argv[1]),'frontend/view-test-dom.cjs'));
 scope.mountExecutionPreview=host=>mountTestExecutionPreview(host,tag=>new Element(tag));
 scope.mountExecutionControls=(host,actions)=>mountTestExecutionControls(host,actions,tag=>new Element(tag),node=>nodes.set(node.id,node));

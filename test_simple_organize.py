@@ -311,7 +311,7 @@ class SimpleOrganizeTests(unittest.TestCase):
 const fs=require('fs'),vm=require('vm');
 class E{constructor(tag,text){this.tagName=(tag||'div').toUpperCase();this.textContent=text||'';this.children=[];this.value='/generated/copies';this.checked=true;}append(...v){this.children.push(...v);}replaceChildren(...v){this.children=v;}showModal(){this.open=true;}}
 const nodes=new Map(),$=id=>{if(!nodes.has(id))nodes.set(id,new E());return nodes.get(id);};
-let route,payload,empty=false;const scope={$,make:(t,c,s)=>new E(t,s),operating:false,saving:false,selected:new Set(),error(){},render(){},fileSize:String,api:async(r,b)=>{route=r;payload=b;return {quick:true,token:empty?null:'preview',items:empty?[]:[{path:'/generated/a.jpg',target:'/copies/照片/2021/05/a.jpg'}],bytes:1,groups:[{title:'a',count:1,notes:['日期待核对']}],remaining_count:3,skipped:[]};}};
+let route,payload,empty=false;const scope={$,make:(t,c,s)=>new E(t,s),operating:false,saving:false,selected:new Set(),error(){},render(){},fileSize:String,api:async(r,b)=>{route=r;payload=b;return {mode:'copy',quick:true,token:empty?null:'preview',items:empty?[]:[{path:'/generated/a.jpg',target:'/copies/照片/2021/05/a.jpg'}],bytes:1,groups:[{title:'a',count:1,notes:['日期待核对']}],remaining_count:3,skipped:[]};}};
 const path=require('path'),{mountTestExecutionPreview,mountTestExecutionControls}=require(path.join(path.dirname(process.argv[1]),'frontend/view-test-dom.cjs'));
 scope.mountExecutionPreview=host=>mountTestExecutionPreview(host,tag=>new E(tag));
 scope.mountExecutionControls=(host,actions)=>mountTestExecutionControls(host,actions,tag=>new E(tag),node=>nodes.set(node.id,node));
