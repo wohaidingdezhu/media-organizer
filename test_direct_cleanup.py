@@ -24,7 +24,7 @@ const nodes=new Map(),$=id=>{if(!nodes.has(id))nodes.set(id,new E());return node
 const a={id:'a'.repeat(64),name:'a.jpg',path:'C:\\generated\\a.jpg',kind:'照片',bytes:12},b={...a,id:'b'.repeat(64),name:'b.jpg',path:'/generated/b.jpg'};
 let requests=[],failure=false,renders=0;
 const scope={document:{addEventListener(){}},$,make:(t,c,s)=>new E(t,s||''),data:{items:[a,b]},mediaAvailable:true,mediaIds:{[a.path]:a.id,[b.path]:b.id},handledTrash:new Set(),selected:new Set([b.id]),saving:false,operating:false,executionPreview:null,quickIssues:[],fileSize:n=>n+' B',render(){renders++;},error(message){$('error').textContent=message||'';$('error').hidden=!message;},api:async(route,body)=>{requests.push({route,body});if(failure)throw Error('至少保留一份');return {mode:body.mode,token:'preview',items:[{...a,target:'系统废纸篓 / 回收站'}],bytes:12};}};
-scope.verifyTrashPreview=loadView('execution-preview.jsx').verifyTrashPreview;
+({verifyTrashPreview:scope.verifyTrashPreview,verifyCopyPreview:scope.verifyCopyPreview}=loadView('execution-preview.jsx'));
 scope.mountExecutionPreview=host=>mountTestExecutionPreview(host,tag=>new E(tag));
 scope.mountExecutionControls=(host,actions)=>mountTestExecutionControls(host,actions,tag=>new E(tag),node=>nodes.set(node.id,node));
 scope.mountReportDialog=host=>mountTestView(host,tag=>new E(tag),ReportDialog,true);

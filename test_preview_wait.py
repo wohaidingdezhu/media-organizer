@@ -15,6 +15,12 @@ const picks=[...scope.selected];
 const reply=(token='new')=>({mode:'trash',token,bytes:200*1073741824,
  items:picks.map((id,index)=>({id,bytes:1073741824,path:(index%2?'C:\\generated\\video.mp4':'/generated/photo.jpg')+index}))});
 for(const item of reply().items)scope.mediaIds[item.path]=item.id;
+const destination=$('destination').value='G:\\生成测试\\副本\\';
+scope.data.items=reply().items.map((item,i)=>({...item,suggested_path:'相册/'+i+(i%2?'.mp4':'.jpg')}));
+vm.runInContext(fs.readFileSync(root+'/management_browse.js','utf8'),scope);
+const copyReply=()=>({mode:'copy',token:'current',destination,bundle:false,bundle_kind:null,
+ bytes:200*1073741824,items:scope.data.items.map(item=>({...item,relative:item.suggested_path,
+ target:destination+item.suggested_path.replaceAll('/','\\')}))});
 '''
 
 DUPLICATE_SETUP = r'''
@@ -26,6 +32,74 @@ vm.runInContext(fs.readFileSync(root+'/duplicate_review.js','utf8'),scope);
 
 class PreviewWaitTests(unittest.TestCase):
     node = test_direct_cleanup.DirectCleanupTests.node
+
+    def test_quick_copy_keeps_manual_picks_outside_the_confirmed_batch(self):
+        self.node(SETUP + r'''
+vm.runInContext(management.slice(management.indexOf('async function submitExecution('),management.indexOf('function activeOperation(')),scope);
+Object.assign(scope,{monitorRevision:0,operationTimer:null,clearTimeout(){},refreshOperations(){},browse:{risk:'selected'}});
+(async()=>{
+  const preview=scope.previewOperation('copy',false,false,{destination,all_batches:false});
+  const response=copyReply();
+  response.items=response.items.slice(0,96);
+  pending.shift().resolve({...response,quick:true,bytes:96*1073741824,batch_count:1,queue:false,
+    remaining_count:103,skipped:[{path:reply().items[96].path,reason:'重名'}]});
+  await preview;
+  $('execution-confirm').checked=true;$('execution-confirm').onchange();
+  const starting=scope.submitExecution();
+  await scope.submitExecution();
+  assert.equal(pending.length,1);
+  assert.deepEqual([...scope.selected],picks);
+  pending.shift().resolve({id:'a'.repeat(24)});
+  await starting;
+  assert.equal(scope.selected.size,104);
+  assert.deepEqual([...scope.selected],picks.slice(96));
+  assert.equal(scope.browse.risk,'selected');
+})().catch(error=>{console.error(error);process.exitCode=1;});
+''')
+
+    def test_network_share_preview_cannot_substitute_a_local_path(self):
+        self.node(SETUP + r'''
+(async()=>{
+  const share=$('destination').value='\\\\server\\share';
+  function response(){
+    const result=copyReply();
+    result.destination=share;
+    for(const item of result.items)item.target=share+'\\'+item.target.slice(destination.length);
+    return result;
+  }
+  const invalid=scope.previewOperation('copy'),bad=response();
+  bad.items[0].target=bad.items[0].target.slice(1);
+  pending.shift().resolve(bad);
+  assert.match((await invalid)?.error||'',/复制预览/);
+  const valid=scope.previewOperation('copy');
+  pending.shift().resolve(response());await valid;
+  assert.equal(scope.executionPreview.token,'current');
+})().catch(error=>{console.error(error);process.exitCode=1;});
+''')
+
+    def test_copy_rejects_mismatched_scope_or_target_and_can_retry(self):
+        self.node(SETUP + r'''
+(async()=>{
+  for(const change of [
+    p=>p.destination+='2', p=>p.token=' ', p=>p.quick=true, p=>p.bytes--,
+    p=>p.items.reverse(), p=>p.items[199].path='another.jpg', p=>p.items[54].target+='2',
+    p=>{p.items.pop();p.bytes-=1073741824;},
+    p=>{p.items[0].relative='other.jpg';p.items[0].target=destination+'other.jpg';},
+    p=>{p.items[199]=p.items[0];},
+  ]){
+    const preview=scope.previewOperation('copy'),response=copyReply();
+    change(response);pending.shift().resolve(response);
+    assert.match((await preview)?.error||'',/复制预览/);
+    assert(!scope.executionPreview&&!$('execution').open&&!scope.saving);
+    assert.deepEqual([...scope.selected],picks);
+  }
+  const valid=scope.previewOperation('copy');
+  pending.shift().resolve(copyReply());await valid;
+  assert.equal(scope.executionPreview.token,'current');
+  assert(!$('execution-confirm').disabled&&$('execution-start').disabled);
+  assert.equal(pending.length,0);
+})().catch(error=>{console.error(error);process.exitCode=1;});
+''')
 
     def test_same_count_selection_change_during_preview_requires_a_new_token(self):
         self.node(SETUP + r'''
@@ -161,7 +235,7 @@ const current=scope.previewOperation('copy');
 pending[0].resolve(reply('stale'));await old;
 assert(scope.saving&&$('execution').open&&$('execution-start').disabled);
 assert(!scope.executionPreview);assert.equal(intervals.size,1);
-pending[1].resolve({...reply('current'),mode:'copy'});await current;
+pending[1].resolve(copyReply());await current;
 assert.equal(scope.executionPreview.token,'current');assert(!scope.saving&&$('execution').open);
 assert(!$('execution-confirm').checked&&$('execution-start').disabled);assert.equal(intervals.size,0);
 assert.deepEqual([...scope.selected],picks);assert.equal(pending.length,2);

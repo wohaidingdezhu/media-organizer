@@ -581,7 +581,9 @@ async function verifyLargeConfirmation() {
   const {dom, calls, errors} = ui, {document} = dom.window;
   const node = id => get(document, id);
   const files = Array.from({length:5000}, (_, index) => ({
-    path:'/generated/' + index + (index % 2 ? '.mp4' : '.jpg'), target:'/copies/' + index,
+    id:identifier(index+1), bytes:Math.floor(100 * 1024 ** 3 / 5000) + Number(index < (100 * 1024 ** 3) % 5000),
+    path:'/generated/' + index + (index % 2 ? '.mp4' : '.jpg'),
+    target:'/copies/' + (index % 2 ? '电影/样例/' : '照片/2026/11/') + index,
     relative:(index % 2 ? '电影/样例/' : '照片/2026/11/') + index,
     role:index % 2 ? '视频' : '照片',
   }));
@@ -594,9 +596,11 @@ async function verifyLargeConfirmation() {
   const skipped = Array.from({length:151}, (_, index) => ({path:'/skipped/' + index, reason:'模拟磁盘断连'}));
   try {
     await until(() => !node('quick-preview').disabled, 'copy preview can be requested');
+    change(dom.window,node('quick-destination'),'/copies');
+    node('quick-all-batches').click();
     node('quick-preview').click();
     await until(() => calls.some(call => call.path === 'api/operations/quick-preview'), 'quick preview request');
-    ui.finish({mode:'copy', quick:true, queue:true, batch_count:25, items:files, skipped,
+    ui.finish({mode:'copy', quick:true, destination:'/copies', bundle:false, bundle_kind:null, queue:true, batch_count:25, items:files, skipped,
       groups:[{notes:['请核对样例日期']}], bytes:100 * 1024 ** 3, token:'generated-only'});
     await until(() => node('execution').open && !dom.window.eval('saving'), 'large confirmation opens');
     const initialWalks = walks;

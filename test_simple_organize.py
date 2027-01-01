@@ -59,6 +59,43 @@ class SimpleOrganizeTests(unittest.TestCase):
         self.file('film/extrafanart/scene.png')
         return self.scan()
 
+    def test_shared_ui_accepts_generated_copy_previews_and_requires_the_selected_originals(self):
+        _, _, plan, ops = self.sample()
+        destination = str(self.destination)
+        quick = ops.quick_preview(destination, all_batches=True)
+        photo = media_id(str(self.source / 'album' / '20210506_IMG.JPG'))
+        film = media_id(str(self.source / 'film' / 'ABC-123.mp4'))
+        plan.set_target(photo, '用户/样例用户/照片/2021/05/20210506_IMG.JPG')
+        plan.set_states([photo, film], 'include')
+        rows = {item['id']: item for item in plan.snapshot()['items']}
+        cases = [[quick, {'destination': destination, 'all_batches': True}, []]]
+        for ids, options in [([film, photo], {}), ([film], {'bundle': True}), ([photo], {'photo_bundle': True})]:
+            preview = ops.preview('copy', ids, destination, **options)
+            cases.append([preview, {'ids': ids, 'destination': destination, **options}, [rows[key] for key in ids]])
+        code = r'''
+const assert = require('node:assert/strict');
+const {verifyCopyPreview} = require(process.argv[1]).loadView('execution-preview.jsx');
+for (const [preview, request, rows] of JSON.parse(require('node:fs').readFileSync(0,'utf8'))) {
+  verifyCopyPreview(preview, request, rows);
+  if (preview.quick) {
+    assert.throws(()=>verifyCopyPreview({...preview,queue:true,batch_count:2},
+      {...request,all_batches:false}, rows), /复制预览/);
+  }
+  if (preview.bundle) {
+    const items=preview.items.filter(item=>item.id!==request.ids[0]);
+    assert(items.length);
+    const bytes=items.reduce((sum,item)=>sum+item.bytes,0);
+    assert.throws(()=>verifyCopyPreview({...preview,items,bytes}, request, rows), /复制预览/);
+  }
+}
+'''
+        node = shutil.which('node')
+        self.assertIsNotNone(node)
+        result = subprocess.run([node, '-e', code, str(Path(__file__).parent / 'frontend/view-test-dom.cjs')],
+                                input=json.dumps(cases), text=True, encoding='utf-8', capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(list(self.destination.iterdir()))
+
     def test_pending_items_copy_by_photo_month_and_nfo_region_with_all_companions(self):
         report, document, plan, ops = self.sample()
         before = {item['path']: (Path(item['path']).read_bytes(), Path(item['path']).stat().st_mtime_ns)
@@ -311,11 +348,14 @@ class SimpleOrganizeTests(unittest.TestCase):
 const fs=require('fs'),vm=require('vm');
 class E{constructor(tag,text){this.tagName=(tag||'div').toUpperCase();this.textContent=text||'';this.children=[];this.value='/generated/copies';this.checked=true;}append(...v){this.children.push(...v);}replaceChildren(...v){this.children=v;}showModal(){this.open=true;}}
 const nodes=new Map(),$=id=>{if(!nodes.has(id))nodes.set(id,new E());return nodes.get(id);};
-let route,payload,empty=false;const scope={$,make:(t,c,s)=>new E(t,s),operating:false,saving:false,selected:new Set(),error(){},render(){},fileSize:String,api:async(r,b)=>{route=r;payload=b;return {mode:'copy',quick:true,token:empty?null:'preview',items:empty?[]:[{path:'/generated/a.jpg',target:'/copies/照片/2021/05/a.jpg'}],bytes:1,groups:[{title:'a',count:1,notes:['日期待核对']}],remaining_count:3,skipped:[]};}};
-const path=require('path'),{mountTestExecutionPreview,mountTestExecutionControls}=require(path.join(path.dirname(process.argv[1]),'frontend/view-test-dom.cjs'));
+let route,payload,empty=false;const scope={data:{items:[]},$,make:(t,c,s)=>new E(t,s),operating:false,saving:false,selected:new Set(),error(){},render(){},fileSize:String,api:async(r,b)=>{route=r;payload=b;return {mode:'copy',quick:true,destination:b.destination,bundle:false,bundle_kind:null,batch_count:empty?0:1,queue:false,token:empty?null:'preview',items:empty?[]:[{id:'a'.repeat(64),path:'/generated/a.jpg',relative:'照片/2021/05/a.jpg',bytes:1,target:b.destination+'/照片/2021/05/a.jpg'}],bytes:empty?0:1,groups:[{title:'a',count:1,notes:['日期待核对']}],remaining_count:3,skipped:[]};}};
+const path=require('path'),{loadView,mountTestExecutionPreview,mountTestExecutionControls}=require(path.join(path.dirname(process.argv[1]),'frontend/view-test-dom.cjs'));
+scope.verifyCopyPreview=loadView('execution-preview.jsx').verifyCopyPreview;
 scope.mountExecutionPreview=host=>mountTestExecutionPreview(host,tag=>new E(tag));
 scope.mountExecutionControls=(host,actions)=>mountTestExecutionControls(host,actions,tag=>new E(tag),node=>nodes.set(node.id,node));
-vm.createContext(scope);const source=fs.readFileSync(process.argv[1],'utf8');vm.runInContext(source.slice(source.indexOf('let executionPage='),source.indexOf('function cancelPreview')),scope);
+vm.createContext(scope);
+vm.runInContext(fs.readFileSync(path.join(path.dirname(process.argv[1]),'management_browse.js'),'utf8'),scope);
+const source=fs.readFileSync(process.argv[1],'utf8');vm.runInContext(source.slice(source.indexOf('let executionPage='),source.indexOf('function cancelPreview')),scope);
 (async()=>{await scope.previewOperation('copy',false,false,{destination:'/generated/copies',all_batches:true});if(route!=='api/operations/quick-preview'||Object.keys(payload).sort().join()!=='all_batches,destination')throw Error('must not require selections or send arbitrary targets');if(!$('execution').open||$('execution-confirm').checked||!$('execution-start').disabled)throw Error('confirmation required');if(!JSON.stringify($('execution-items').children).includes('下一批'))throw Error('missing remainder');$('execution-confirm').checked=true;$('execution-confirm').onchange();if($('execution-start').disabled)throw Error('valid proposal should be confirmable');empty=true;await scope.previewOperation('copy',false,false,{destination:'/generated/copies',all_batches:true});$('execution-confirm').checked=true;$('execution-confirm').onchange();if(!$('execution-start').disabled||!$('execution-confirm').disabled)throw Error('empty proposal must not start');})().catch(e=>{console.error(e);process.exitCode=1;});
 '''
         result = subprocess.run([node, '-e', code, str(Path(__file__).parent/'management.js')], text=True, encoding='utf-8', capture_output=True, timeout=15)
