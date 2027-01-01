@@ -35,7 +35,7 @@ function fixture(html, route, initialJobs = [], sourceItems = items, readSetting
   const calls = [];
   const basket = new Set(), resultRequests = [], copyRequests = [], remainingRequests = [], mediaRequests = [], previewRequests = [], basketRequests = [], userRequests = [];
   const folderRequests = []; let delayFolders = false;
-  let delayResults = false, delayBasket = false, delayUsers = false, userSnapshot = {items:[],users:[]};
+  let delayResults = false, delayBasket = false, delayUsers = false, userSnapshot = {revision:'initial',items:[],users:[]};
   let dupeLoads = 0;
   let completePreview, rejectPreview, completeStop, completeHistory, failStart;
   let operationJobs = initialJobs, delayHistory = false;
@@ -708,12 +708,14 @@ async function verifyWallUserControls() {
   const select=label=>host().querySelector(`[aria-label="${label}"]`);
   const button=prefix=>[...host().querySelectorAll('button')].find(node=>node.textContent.startsWith(prefix));
   const snapshot={revision:'r',users:[{id:'u',name:'张三'}],items:items.map((item,index)=>({
-    id:'photo:'+index,user_id:'',username:'未分配',files:[{path:item.path}]}))};
+    id:'photo:'+index,title:item.name,kind:'照片',user_id:'',username:'未分配',files:[{id:item.id,path:item.path}]}))};
   try {
     await until(()=>button('刷新用户名')&&!button('刷新用户名').disabled,'username toolbar ready');
     ui.setUsers(snapshot);await dom.window.eval('wallUsers.load()');
     dom.window.eval('selected=new Set(data.items.slice(0,200).map(item=>item.id));render()');
     const assign=select('选择归属用户名'),filter=select('按用户名筛选');
+    assert(button('保存勾选项归属').disabled,'a blank owner must never remove 200 assignments');
+    assert(assign.options[0].disabled);
     change(dom.window,assign,'u');filter.focus();dom.window.eval('wallUsers.update()');
     assert.equal(document.activeElement,filter);assert.equal(assign.value,'u');
     ui.deferUsers();const save=button('保存勾选项归属');save.click();save.click();
@@ -722,7 +724,8 @@ async function verifyWallUserControls() {
     assert(save.disabled&&save.textContent==='正在保存归属…');
     dom.window.eval('wallUsers.update()');assert.equal(button('正在保存归属'),save);
     userRequests[0].reject(Error('归属版本冲突'));
-    await until(()=>!save.disabled,'failed save allows recovery');
+    await until(()=>!button('刷新用户名').disabled,'failed save allows refresh');
+    assert(save.disabled,'uncertain save requires a refresh');
     assert(host().textContent.includes('归属版本冲突'));assert.equal(dom.window.eval('selected.size'),200);
     button('刷新用户名').click();button('正在读取用户名').click();assert.equal(userRequests.length,2);
     userRequests[1].resolve({...snapshot,revision:'r2'});
@@ -732,11 +735,31 @@ async function verifyWallUserControls() {
     await until(()=>!save.disabled,'assignment completes');
     assert(host().textContent.includes('已保存 200 项归属'));
     dom.window.eval('selected.add(data.items[200].id);render()');assert(save.disabled&&save.textContent.includes('201'));
+    assert(host().textContent.includes('最多 200 项'));
+    dom.window.eval('selected=new Set([data.items[0].id,"missing"]);render()');
+    assert(save.disabled,'missing rows must not result in a partial assignment');
     dom.window.eval('selected=new Set([data.items[0].id]);render()');
     button('刷新用户名').click();
     userRequests[3].resolve({...snapshot,revision:'r4',users:[]});
     await until(()=>button('刷新用户名')&&!button('刷新用户名').disabled,'removed user refresh');
     assert.equal(assign.value,'','removed owner cannot remain selected');
+    assert(save.disabled);
+    change(dom.window,assign,'unassigned');
+    assert(save.textContent.includes('解除'));
+    save.click();
+    assert.equal(userRequests[4].payload.user_id,'');
+    userRequests[4].resolve({...snapshot,revision:'r5',items:snapshot.items.slice(1)});
+    await until(()=>button('刷新用户名')&&!button('刷新用户名').disabled,'bad receipt permits refresh');
+    assert(save.disabled && host().textContent.includes('未确认'));
+    assert.equal(dom.window.eval('selected.size'),1);
+    button('刷新用户名').click();
+    userRequests[5].resolve({...snapshot,revision:'r6'});
+    await until(()=>button('刷新用户名')&&!button('刷新用户名').disabled,'recover after incomplete response');
+    change(dom.window,assign,'unassigned');
+    save.click();
+    userRequests[6].resolve({...snapshot,revision:'r7'});
+    await until(()=>host().textContent.includes('已解除 1 项归属'),'explicit removal succeeds');
+    assert(save.disabled && assign.value==='');
     assert.deepEqual(errors,[]);
   } finally {dom.window.close();}
 }

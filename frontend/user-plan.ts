@@ -10,6 +10,14 @@ function text(value: unknown): value is string {
   return typeof value === 'string' && value.length > 0;
 }
 
+type Unit = UserSnapshot['items'][number];
+
+export function sameUserFiles(previous: Unit, current: Unit): boolean {
+  return previous.id === current.id && previous.files.length === current.files.length &&
+    previous.files.every((file, index) => text(file.id) &&
+      file.id === current.files[index]?.id && file.path === current.files[index].path);
+}
+
 // 保留勾选顺序，按本次回执更新归属。只为勾选项建立索引，不为整库复制一份映射。
 export function reconcileSelection(snapshot: UserSnapshot, selection: Selection, expectedOwner?: string): Selection {
   if (!snapshot || !text(snapshot.revision) || !Array.isArray(snapshot.items) || !Array.isArray(snapshot.users))
@@ -27,8 +35,7 @@ export function reconcileSelection(snapshot: UserSnapshot, selection: Selection,
     const previous = selection.get(item.id);
     if (!previous) continue;
     if (seen.has(item.id) || (expectedOwner !== undefined && item.user_id !== expectedOwner) ||
-        previous.files.length !== item.files.length || previous.files.some((file, index) =>
-          !text(file.id) || file.id !== item.files[index]?.id || file.path !== item.files[index].path))
+        !sameUserFiles(previous, item))
       throw Error('归属或电影分段与勾选清单不一致。');
     seen.add(item.id);
     next.set(item.id, item);

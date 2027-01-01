@@ -1,3 +1,4 @@
+import {UserOptions} from './wall-user-controls.jsx';
 import {matchesPlan, reconcileSelection} from './user-plan';
 import {errorMessage} from './error-message';
 import React, {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
@@ -31,15 +32,6 @@ function Dialog({id, title, error, active, locked, onClose, children}) {
     <StatusError id={id.replace(/-dialog$/, '') + '-error'} message={error} />
     {children}
   </dialog>;
-}
-
-function UserOptions({users, filter = false}) {
-  return <>
-    <option value="" disabled={!filter}>{filter ? '全部用户名' : '请选择归属用户名'}</option>
-    <option value="unassigned">{filter ? '未分配' : '未分配（解除归属）'}</option>
-    {filter && <option value="mixed">归属不一致</option>}
-    {users.map(user => <option value={user.id} key={user.id}>{user.name}</option>)}
-  </>;
 }
 
 function MediaCard({item, checked, busy, locked, access, select, notify, reportError}) {

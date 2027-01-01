@@ -7,5 +7,5 @@
     "types": ["react", "react-dom"],
     "tsBuildInfoFile": "./node_modules/.cache/ui-js.tsbuildinfo"
   },
-  "include": ["frontend/**/*.js", "frontend/**/*.jsx", "management_browse.js"]
+  "include": ["frontend/**/*.js", "frontend/**/*.jsx", "management_browse.js", "wall_users.js"]
 }
