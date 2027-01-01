@@ -1035,5 +1035,9 @@ class FileOperations:
                 skipped.append({"path": path, "reason": reason})
             else:
                 identifiers.append(media_key)
-        return {"ids": identifiers, "skipped": skipped, "mode": job["mode"],
-                "message": "只勾选未开始或已安全取消的文件；请核对当前分类计划并重新预览，文件状态会在预览时检查。"}
+        result = {"ids": identifiers, "skipped": skipped, "mode": job["mode"],
+                  "message": "只勾选未开始或已安全取消的文件；请核对当前分类计划并重新预览，文件状态会在预览时检查。"}
+        if job["mode"] == "trash":
+            # 恢复窗口可能来自上一次扫描。仅返回本次可继续的路径，供新预览逐项核对。
+            result["ids_by_path"] = {self.media.records[key]["path"]: key for key in identifiers}
+        return result

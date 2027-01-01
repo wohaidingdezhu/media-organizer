@@ -1299,7 +1299,7 @@ def render_video_library(data):
     function mediaButtons(file, parent) {
       if (!mediaAvailable || !mediaIds[file.path]) return;
       const message=make('div','minor');message.setAttribute('role','status');
-      for (const [action,label] of [['open','播放'],['reveal','在 文件管理器 定位']]) {const button=make('button','',label);button.type='button';button.setAttribute('aria-label',label+' '+(file.name || file.path));button.addEventListener('click',()=>openMedia(file,action,button,message));parent.append(button);}const trash=make('button','','删除…');trash.type='button';trash.setAttribute('aria-label','删除 '+(file.name||file.path));trash.onclick=()=>{if(typeof reportActionOpen==='function')reportActionOpen('delete',[mediaIds[file.path]]);else message.textContent='请从本机服务打开资料库后删除。';};parent.append(trash,message);
+      for (const [action,label] of [['open','播放'],['reveal','在 文件管理器 定位']]) {const button=make('button','',label);button.type='button';button.setAttribute('aria-label',label+' '+(file.name || file.path));button.addEventListener('click',()=>openMedia(file,action,button,message));parent.append(button);}const trash=make('button','','删除…');trash.type='button';trash.setAttribute('aria-label','删除 '+(file.name||file.path));trash.onclick=()=>{if(typeof reportActionOpen==='function')reportActionOpen('delete',[mediaIds[file.path]],null,{idsByPath:mediaIds});else message.textContent='请从本机服务打开资料库后删除。';};parent.append(trash,message);
     }
     @@BROWSE@@
     @@WALL_USERS@@

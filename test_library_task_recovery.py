@@ -76,6 +76,7 @@ assert(content.children[0].textContent.includes('需先核对结果'));assert.eq
             reopened = file_operations.FileOperations(second, MediaActions(doc), lambda: next_plan, operation_root=journal)
             remaining = reopened.remaining(job['id'])
             self.assertEqual(remaining['ids'], ids[1:])
+            self.assertEqual(remaining['ids_by_path'], {record['path']: media_id(record['path']) for record in records[1:]})
             self.assertEqual(len(remaining['skipped']), 1)
             self.assertEqual(reopened.history()['record_count'], 1)
             # A new scan can see a restored file at the same path. Old journals
@@ -98,11 +99,33 @@ assert(content.children[0].textContent.includes('需先核对结果'));assert.eq
         test_direct_cleanup.DirectCleanupTests.node(self, r'''
 (async()=>{
 const ids=Array.from({length:199},(_,n)=>(n+2).toString(16).padStart(64,'0')),body=new E();let closed=0;
-Object.assign(scope,{document:{body,createElement:t=>new E(t),querySelector:()=>null},clearTimeout(){},setTimeout(){return 1;},fetch:async(path,options)=>{requests.push({path,options});return {ok:true,json:async()=>path.endsWith('/remaining')?{mode:'trash',ids,skipped:[{path:a.path}]}:{token:'fresh',items:ids.map(id=>({path:id+'.jpg'}))}};}});
+Object.assign(scope,{document:{body,createElement:t=>new E(t),querySelector:()=>null},clearTimeout(){},setTimeout(){return 1;},fetch:async(path,options)=>{requests.push({path,options});return {ok:true,json:async()=>path.endsWith('/remaining')?{mode:'trash',ids,ids_by_path:Object.fromEntries(ids.map(id=>[id+'.jpg',id])),skipped:[{path:a.path}]}:{mode:'trash',token:'fresh',bytes:ids.length,items:ids.map(id=>({id,bytes:1,path:id+'.jpg'}))}};}});
 vm.runInContext(fs.readFileSync(root+'/report_actions.js','utf8'),scope);
 await scope.reportResumeTrash('f'.repeat(24),()=>{},()=>{},()=>closed++);await new Promise(setImmediate);
 assert.equal(closed,1);assert.equal(body.children.length,1);assert(body.children[0].open);
+assert(!body.children[0].children.at(-1).children[2].disabled,'a valid recovery still requires explicit confirmation');
 assert.equal(requests.length,2);assert(requests[1].path.endsWith('/preview'));assert.deepEqual(JSON.parse(requests[1].options.body).ids,ids);assert.equal(requests.filter(r=>r.path.endsWith('/start')).length,0);
+})().catch(e=>{console.error(e);process.exitCode=1;});
+''')
+
+    def test_invalid_remaining_scope_keeps_current_window_without_opening_preview(self):
+        test_direct_cleanup.DirectCleanupTests.node(self, r'''
+(async()=>{
+const body=new E(),errors=[];let closed=0;
+Object.assign(scope,{document:{body,createElement:t=>new E(t),querySelector:()=>null}});
+vm.runInContext(fs.readFileSync(root+'/report_actions.js','utf8'),scope);
+for(const result of [
+  {ids:[a.id,b.id],ids_by_path:{[a.path]:a.id}},
+  {ids:[a.id,a.id],ids_by_path:scope.mediaIds},
+  {ids:[a.id],ids_by_path:{[b.path]:b.id}},
+  {ids:[a.id],ids_by_path:{[a.path]:a.id,[b.path]:a.id}},
+]){
+  scope.fetch=async path=>{requests.push(path);return {ok:true,json:async()=>({mode:'trash',...result})};};
+  await scope.reportResumeTrash('f'.repeat(24),()=>{},text=>errors.push(text),()=>closed++);
+}
+assert.equal(errors.length,4);assert(errors.every(text=>text.includes('清单不一致')));
+assert.equal(closed,0);assert.equal(body.children.length,0);
+assert(requests.every(path=>path.endsWith('/remaining')));
 })().catch(e=>{console.error(e);process.exitCode=1;});
 ''')
 

@@ -23,7 +23,8 @@ class E{
 const nodes=new Map(),$=id=>{if(!nodes.has(id))nodes.set(id,new E());return nodes.get(id);};
 const a={id:'a'.repeat(64),name:'a.jpg',path:'C:\\generated\\a.jpg',kind:'照片',bytes:12},b={...a,id:'b'.repeat(64),name:'b.jpg',path:'/generated/b.jpg'};
 let requests=[],failure=false,renders=0;
-const scope={document:{addEventListener(){}},$,make:(t,c,s)=>new E(t,s||''),data:{items:[a,b]},mediaAvailable:true,mediaIds:{[a.path]:a.id,[b.path]:b.id},handledTrash:new Set(),selected:new Set([b.id]),saving:false,operating:false,executionPreview:null,quickIssues:[],fileSize:n=>n+' B',render(){renders++;},error(message){$('error').textContent=message||'';$('error').hidden=!message;},api:async(route,body)=>{requests.push({route,body});if(failure)throw Error('至少保留一份');return {mode:body.mode,items:[{path:a.path,target:'系统废纸篓 / 回收站'}],bytes:12};}};
+const scope={document:{addEventListener(){}},$,make:(t,c,s)=>new E(t,s||''),data:{items:[a,b]},mediaAvailable:true,mediaIds:{[a.path]:a.id,[b.path]:b.id},handledTrash:new Set(),selected:new Set([b.id]),saving:false,operating:false,executionPreview:null,quickIssues:[],fileSize:n=>n+' B',render(){renders++;},error(message){$('error').textContent=message||'';$('error').hidden=!message;},api:async(route,body)=>{requests.push({route,body});if(failure)throw Error('至少保留一份');return {mode:body.mode,token:'preview',items:[{...a,target:'系统废纸篓 / 回收站'}],bytes:12};}};
+({verifyTrashPreview:scope.verifyTrashPreview,verifyCopyPreview:scope.verifyCopyPreview}=loadView('execution-preview.jsx'));
 scope.mountExecutionPreview=host=>mountTestExecutionPreview(host,tag=>new E(tag));
 scope.mountExecutionControls=(host,actions)=>mountTestExecutionControls(host,actions,tag=>new E(tag),node=>nodes.set(node.id,node));
 scope.mountReportDialog=host=>mountTestView(host,tag=>new E(tag),ReportDialog,true);
@@ -89,22 +90,65 @@ class DirectCleanupTests(unittest.TestCase):
 })().catch(e=>{console.error(e);process.exitCode=1;});
 ''')
 
+    def test_legacy_poster_checks_paths_and_cancel_abandons_lookup(self):
+        self.node(r"""
+(async()=>{
+const body=new E();let finish;
+Object.assign(scope,{document:{body,createElement:t=>new E(t),querySelector:()=>null},clearTimeout(){},
+  fetch:async path=>{
+    requests.push(path);
+    if(path==='api/media')return new Promise(resolve=>{finish=()=>resolve({ok:true,json:async()=>({ids_by_path:scope.mediaIds})});});
+    return {ok:true,json:async()=>({mode:'trash',token:'checked',items:[a],bytes:a.bytes})};
+  }});
+vm.runInContext(fs.readFileSync(root+'/report_actions.js','utf8'),scope);
+scope.reportActionOpen('delete',[a.id]);
+body.children[0].children.at(-1).children[0].onclick();
+finish();await new Promise(setImmediate);
+assert.deepEqual(requests,['api/media']);
+scope.reportActionOpen('delete',[a.id]);
+finish();await new Promise(setImmediate);
+assert.deepEqual(requests,['api/media','api/media','api/operations/preview']);
+assert(!body.children[0].children.at(-1).children[2].disabled);
+})().catch(e=>{console.error(e);process.exitCode=1;});
+""")
+
     def test_single_confirmation_cancels_without_start_and_completes_own_job(self):
         self.node(r"""
 (async()=>{
-let refreshed=0,jobStatus='running',poll;const body=new E();Object.assign(scope,{document:{body,createElement:t=>new E(t),querySelector:()=>null},clearTimeout(){},setTimeout(fn){poll=fn;return 1;},fetch:async(path,options)=>{requests.push({path,body:options?.body&&JSON.parse(options.body)});return {ok:true,json:async()=>path.endsWith('/preview')?{token:'safe-preview',items:[{path:a.path}]}:path.endsWith('/start')?{id:'a'.repeat(24)}:{id:'a'.repeat(24),mode:'trash',status:jobStatus,items:[]}};}});
+let refreshed=0,jobStatus='running',poll;const body=new E();Object.assign(scope,{document:{body,createElement:t=>new E(t),querySelector:()=>null},clearTimeout(){},setTimeout(fn){poll=fn;return 1;},fetch:async(path,options)=>{requests.push({path,body:options?.body&&JSON.parse(options.body)});return {ok:true,json:async()=>path.endsWith('/preview')?{mode:'trash',token:'safe-preview',bytes:12,items:[a]}:path.endsWith('/start')?{id:'a'.repeat(24)}:{id:'a'.repeat(24),mode:'trash',status:jobStatus,items:[]}};}});
 vm.runInContext(fs.readFileSync(root+'/report_actions.js','utf8'),scope);
-scope.reportActionOpen('delete',[a.id],()=>refreshed++);await new Promise(setImmediate);let dialog=body.children[0],buttons=dialog.children.at(-1).children;assert(dialog.open);assert(!dialog.children.some(n=>n.tagName==='IFRAME'));assert(!buttons[2].disabled);buttons[0].onclick();assert(!dialog.isConnected);assert.equal(refreshed,1);assert.equal(requests.length,1);assert(requests[0].path.endsWith('/preview'));
-scope.reportActionOpen('delete',[a.id],()=>refreshed++);await new Promise(setImmediate);dialog=body.children[0];buttons=dialog.children.at(-1).children;await buttons[2].onclick();await buttons[2].onclick();assert.equal(requests.filter(r=>r.path.endsWith('/start')).length,1);let prevented=false;dialog.events.cancel({preventDefault(){prevented=true;}});assert(prevented);buttons[0].onclick();assert(dialog.open);jobStatus='complete';await poll();assert(!dialog.isConnected);assert.equal(refreshed,2);
+scope.reportActionOpen('delete',[a.id],()=>refreshed++,{idsByPath:scope.mediaIds});await new Promise(setImmediate);let dialog=body.children[0],buttons=dialog.children.at(-1).children;assert(dialog.open);assert(!dialog.children.some(n=>n.tagName==='IFRAME'));assert(!buttons[2].disabled);buttons[0].onclick();assert(!dialog.isConnected);assert.equal(refreshed,1);assert.equal(requests.length,1);assert(requests[0].path.endsWith('/preview'));
+scope.reportActionOpen('delete',[a.id],()=>refreshed++,{idsByPath:scope.mediaIds});await new Promise(setImmediate);dialog=body.children[0];buttons=dialog.children.at(-1).children;await buttons[2].onclick();await buttons[2].onclick();assert.equal(requests.filter(r=>r.path.endsWith('/start')).length,1);let prevented=false;dialog.events.cancel({preventDefault(){prevented=true;}});assert(prevented);buttons[0].onclick();assert(dialog.open);jobStatus='complete';await poll();assert(!dialog.isConnected);assert.equal(refreshed,2);
 })().catch(e=>{console.error(e);process.exitCode=1;});
 """)
 
     def test_failed_preview_and_uncertain_start_never_retry_delete(self):
         self.node(r"""
 (async()=>{
-let failPreview=true;const body=new E();Object.assign(scope,{document:{body,createElement:t=>new E(t),querySelector:()=>null},clearTimeout(){},fetch:async(path)=>{requests.push(path);if(path.endsWith('/start'))throw Error('Disconnected');return {ok:!failPreview,json:async()=>failPreview?{error:'至少保留一份'}:{token:'safe',items:[{path:a.path}]}};}});vm.runInContext(fs.readFileSync(root+'/report_actions.js','utf8'),scope);
-scope.reportActionOpen('delete',[a.id]);await new Promise(setImmediate);let dialog=body.children[0],buttons=dialog.children.at(-1).children;assert(buttons[2].disabled);assert(dialog.children[1].children[0].textContent.includes('至少保留'));await buttons[2].onclick();assert.equal(requests.length,1);buttons[0].onclick();
-failPreview=false;scope.reportActionOpen('delete',[a.id]);await new Promise(setImmediate);dialog=body.children[0];buttons=dialog.children.at(-1).children;await buttons[2].onclick();assert(dialog.children[1].children[0].textContent.includes('启动结果未确认'));await buttons[2].onclick();assert.equal(requests.filter(p=>p.endsWith('/start')).length,1);assert(!buttons[0].disabled);
+let failPreview=true;const body=new E();Object.assign(scope,{document:{body,createElement:t=>new E(t),querySelector:()=>null},clearTimeout(){},fetch:async(path)=>{requests.push(path);if(path.endsWith('/start'))throw Error('Disconnected');return {ok:!failPreview,json:async()=>failPreview?{error:'至少保留一份'}:{mode:'trash',token:'safe',bytes:12,items:[a]}};}});vm.runInContext(fs.readFileSync(root+'/report_actions.js','utf8'),scope);
+scope.reportActionOpen('delete',[a.id],null,{idsByPath:scope.mediaIds});await new Promise(setImmediate);let dialog=body.children[0],buttons=dialog.children.at(-1).children;assert(buttons[2].disabled);assert(dialog.children[1].children[0].textContent.includes('至少保留'));await buttons[2].onclick();assert.equal(requests.length,1);buttons[0].onclick();
+failPreview=false;scope.reportActionOpen('delete',[a.id],null,{idsByPath:scope.mediaIds});await new Promise(setImmediate);dialog=body.children[0];buttons=dialog.children.at(-1).children;await buttons[2].onclick();assert(dialog.children[1].children[0].textContent.includes('启动结果未确认'));await buttons[2].onclick();assert.equal(requests.filter(p=>p.endsWith('/start')).length,1);assert(!buttons[0].disabled);
+})().catch(e=>{console.error(e);process.exitCode=1;});
+""")
+
+    def test_invalid_start_receipt_cannot_poll_or_post_a_second_time(self):
+        self.node(r"""
+(async()=>{
+const body=new E();
+Object.assign(scope,{document:{body,createElement:t=>new E(t),querySelector:()=>null},clearTimeout(){},
+ fetch:async path=>{
+   requests.push(path);
+   return {ok:true,json:async()=>path.endsWith('/preview')
+     ? {mode:'trash',token:'test-only',items:[a],bytes:a.bytes} : {id:'incomplete'}};
+ }});
+vm.runInContext(fs.readFileSync(root+'/report_actions.js','utf8'),scope);
+scope.reportTrashOpen([a.id],null,'',{idsByPath:scope.mediaIds});
+await new Promise(setImmediate);
+const dialog=body.children[0],controls=dialog.children.at(-1).children;
+await controls[2].onclick();await controls[2].onclick();
+assert.deepEqual(requests,['api/operations/preview','api/operations/start']);
+assert(controls[2].disabled && controls[1].hidden);
+assert(dialog.children[1].children[0].textContent.includes('启动结果未确认'));
 })().catch(e=>{console.error(e);process.exitCode=1;});
 """)
 
@@ -125,11 +169,11 @@ Object.assign(scope,{document:{body,createElement:t=>new E(t),querySelector:()=>
 vm.runInContext(fs.readFileSync(root+'/report_actions.js','utf8'),scope);
 let finish,reloads=0;const decisions=[],deleted=[];
 scope.reportTrashOpen=ids=>deleted.push(ids);
-scope.reportActionOpen('compare',[a.id,b.id],()=>reloads++,'',async(decision,onSaved)=>{
+scope.reportActionOpen('compare',[a.id,b.id],()=>reloads++,{onReview:async(decision,onSaved)=>{
   decisions.push(decision);
   if(decisions.length===1)await new Promise(resolve=>{finish=resolve;});
   else onSaved();
-});
+}});
 await new Promise(setImmediate);
 const dialog=body.children[0],status=dialog.children[1],trash=dialog.children[2].children[0].children.at(-1);
 const [back,different,keep]=dialog.children.at(-1).children;
@@ -252,13 +296,13 @@ assert(requests.every(call=>call.route==='api/operations/preview'));
     def test_movie_card_and_details_share_a_delete_button_for_the_exact_video(self):
         self.node(r'''
  const source=fs.readFileSync(root+'/media_scan.py','utf8'),start=source.indexOf('    function mediaButtons('),end=source.indexOf('    @@BROWSE@@',start);
- let opened=[];Object.assign(scope,{reportActionOpen:(action,ids)=>opened.push({action,ids}),openMedia(){throw Error('delete must not play media');}});
+ let opened=[];Object.assign(scope,{reportActionOpen:(action,ids,onClose,{idsByPath})=>opened.push({action,ids,idsByPath}),openMedia(){throw Error('delete must not play media');}});
  vm.runInContext(source.slice(start,end),scope);const card=new E(),video={path:a.path,name:'movie.mp4'};scope.mediaButtons(video,card);
- const trash=card.children.find(n=>n.textContent==='删除…');assert(trash);trash.onclick();assert.equal(opened.length,1);assert.equal(opened[0].action,'delete');assert.deepEqual(Array.from(opened[0].ids),[a.id]);assert.equal(requests.length,0);
+ const trash=card.children.find(n=>n.textContent==='删除…');assert(trash);trash.onclick();assert.equal(opened.length,1);assert.equal(opened[0].action,'delete');assert.equal(opened[0].idsByPath[a.path],a.id);assert.deepEqual(Array.from(opened[0].ids),[a.id]);assert.equal(requests.length,0);
  scope.mediaAvailable=false;const offline=new E();scope.mediaButtons(video,offline);assert.equal(offline.children.length,0);
 ''')
 
     def test_embedded_delete_expands_parent_view_and_cancel_restores_it(self):
         self.node(r'''
-(async()=>{const body=new E(),rootElement=new E(),messages=[],parent={postMessage:(data,origin)=>messages.push({data,origin})};body.style.overflow='auto';rootElement.style.overflow='scroll';Object.assign(scope,{window:{parent,addEventListener(){}},URL,document:{body,documentElement:rootElement,createElement:t=>new E(t),querySelector:selector=>selector.startsWith('nav[')?{href:'http://127.0.0.1:12345/dashboard/'}:null},clearTimeout(){},fetch:async()=>({ok:true,json:async()=>({token:'safe-preview',items:[{path:'/generated/'+('long-name-'.repeat(40))+'.mp4'}]})})});vm.runInContext(fs.readFileSync(root+'/report_actions.js','utf8'),scope);scope.reportTrashOpen([a.id],null,'将保留：'+a.path);await new Promise(setImmediate);assert.equal(messages[0].data.type,'media-overlay');assert.equal(messages[0].data.open,true);assert.equal(body.style.overflow,'hidden');assert.equal(rootElement.style.overflow,'hidden');assert.equal(messages[0].origin,'http://127.0.0.1:12345');const dialog=body.children[0];dialog.children.at(-1).children[0].onclick();assert.equal(messages.at(-1).data.open,false);assert.equal(body.style.overflow,'auto');assert.equal(rootElement.style.overflow,'scroll');assert.equal(requests.length,0);})().catch(e=>{console.error(e);process.exitCode=1;});
+(async()=>{const body=new E(),rootElement=new E(),messages=[],parent={postMessage:(data,origin)=>messages.push({data,origin})};body.style.overflow='auto';rootElement.style.overflow='scroll';Object.assign(scope,{window:{parent,addEventListener(){}},URL,document:{body,documentElement:rootElement,createElement:t=>new E(t),querySelector:selector=>selector.startsWith('nav[')?{href:'http://127.0.0.1:12345/dashboard/'}:null},clearTimeout(){},fetch:async()=>({ok:true,json:async()=>({mode:'trash',token:'safe-preview',bytes:12,items:[{...a,path:'/generated/'+('long-name-'.repeat(40))+'.mp4'}]})})});vm.runInContext(fs.readFileSync(root+'/report_actions.js','utf8'),scope);scope.reportTrashOpen([a.id],null,'将保留：'+a.path,{idsByPath:{['/generated/'+('long-name-'.repeat(40))+'.mp4']:a.id}});await new Promise(setImmediate);assert.equal(messages[0].data.type,'media-overlay');assert.equal(messages[0].data.open,true);assert.equal(body.style.overflow,'hidden');assert.equal(rootElement.style.overflow,'hidden');assert.equal(messages[0].origin,'http://127.0.0.1:12345');const dialog=body.children[0];dialog.children.at(-1).children[0].onclick();assert.equal(messages.at(-1).data.open,false);assert.equal(body.style.overflow,'auto');assert.equal(rootElement.style.overflow,'scroll');assert.equal(requests.length,0);})().catch(e=>{console.error(e);process.exitCode=1;});
 ''')

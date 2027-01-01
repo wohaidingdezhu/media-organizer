@@ -451,6 +451,23 @@ async function verifyCancellablePreviewWait() {
     await until(() => !node('execution').open && !dom.window.eval('saving'), 'failed check releases controls');
     assert(node('error').textContent.includes('模拟磁盘断连'));
     assert.equal(dom.window.eval('JSON.stringify([...selected])'), before);
+    // 用相同数量的错误结果和跨页缺项重放预览，不允许确认或丢掉原勾选。
+    const batch = items.slice(0,200);
+    for (const wrong of [
+      {items:batch.slice(0,199), bytes:199*12},
+      {items:[...batch.slice(0,199), items[200]]},
+      {items:[...batch.slice(0,199), {...batch[199], path:items[200].path}]},
+      {items:[...batch.slice(0,199), batch[0]]},
+      {mode:'copy'}, {bytes:1}, {token:' '},
+    ]) {
+      node('trash-files').click();
+      ui.finish({mode:'trash',token:'mismatch',items:batch,bytes:200*12,...wrong});
+      await until(() => !dom.window.eval('saving'), 'check completed');
+      assert(!node('execution').open && !dom.window.eval('executionPreview'), 'invalid preview must not be confirmable');
+      assert(node('error').textContent.includes('清单'));
+      assert.equal(dom.window.eval('JSON.stringify([...selected])'), before);
+      node('execution-start').click();
+    }
     node('trash-files').click();
     ui.finish();
     await until(() => node('execution').open && !dom.window.eval('saving'), 'explicit retry reaches confirmation');
@@ -564,7 +581,9 @@ async function verifyLargeConfirmation() {
   const {dom, calls, errors} = ui, {document} = dom.window;
   const node = id => get(document, id);
   const files = Array.from({length:5000}, (_, index) => ({
-    path:'/generated/' + index + (index % 2 ? '.mp4' : '.jpg'), target:'/copies/' + index,
+    id:identifier(index+1), bytes:Math.floor(100 * 1024 ** 3 / 5000) + Number(index < (100 * 1024 ** 3) % 5000),
+    path:'/generated/' + index + (index % 2 ? '.mp4' : '.jpg'),
+    target:'/copies/' + (index % 2 ? '电影/样例/' : '照片/2026/11/') + index,
     relative:(index % 2 ? '电影/样例/' : '照片/2026/11/') + index,
     role:index % 2 ? '视频' : '照片',
   }));
@@ -577,9 +596,11 @@ async function verifyLargeConfirmation() {
   const skipped = Array.from({length:151}, (_, index) => ({path:'/skipped/' + index, reason:'模拟磁盘断连'}));
   try {
     await until(() => !node('quick-preview').disabled, 'copy preview can be requested');
+    change(dom.window,node('quick-destination'),'/copies');
+    node('quick-all-batches').click();
     node('quick-preview').click();
     await until(() => calls.some(call => call.path === 'api/operations/quick-preview'), 'quick preview request');
-    ui.finish({mode:'copy', quick:true, queue:true, batch_count:25, items:files, skipped,
+    ui.finish({mode:'copy', quick:true, destination:'/copies', bundle:false, bundle_kind:null, queue:true, batch_count:25, items:files, skipped,
       groups:[{notes:['请核对样例日期']}], bytes:100 * 1024 ** 3, token:'generated-only'});
     await until(() => node('execution').open && !dom.window.eval('saving'), 'large confirmation opens');
     const initialWalks = walks;

@@ -348,6 +348,11 @@ async function previewOperation(mode,bundle=false,photoBundle=false,quick=false,
     const route=quick?'api/operations/quick-preview':'api/operations/preview';
     const result=await Promise.race([api(route,payload),cancelled]);
     if(result===abandoned||revision!==executionCheckRevision||!executionChecking)return {cancelled:true};
+    if(mode==='trash')verifyTrashPreview(result,payload.ids,mediaIds);
+    else {
+      const rows=managementItemsFor(data?.items||[],quick?selected:new Set(payload.ids));
+      verifyCopyPreview(result,payload,rows);
+    }
     executionChecking=false;
     clearExecutionWait();
     const selectionIds=quick||explicitIds?null:payload.ids;
@@ -392,7 +397,7 @@ let submittedOperationId='';
 async function submitExecution(){
   if(!executionPreview?.token||!executionConfirmed||executionSubmitting||confirmationRefresh||operating||saving)return;
   if(previewScopeChanged(executionPreview)){syncExecutionControls();return;}
-  const {token,directTrash}=executionPreview;
+  const {token,directTrash,quick,items}=executionPreview;
   executionSubmitting=true;saving=true;operating=true;monitorRevision++;clearTimeout(operationTimer);render('controls-only');
   syncExecutionControls();
   try{
@@ -403,6 +408,9 @@ async function submitExecution(){
       for(const id of directTrash.ids)selected.delete(id);
       // 保留项不发送给回收站，也不让它留在主清单的下一批待清理选择中。
       if(directTrash.keeper)selected.delete(directTrash.keeper.id);
+    }else if(quick){
+      // 省心整理可能跳过重名文件或只处理第一批，保留其余跨页勾选。
+      if(selected.size)for(const item of items)selected.delete(item.id);
     }else{
       selected.clear();
     }

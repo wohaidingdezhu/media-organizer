@@ -8,7 +8,7 @@ import {mountOperationCard} from './operation-card.jsx';
 import {mountExecutionControls} from './execution-controls.jsx';
 import {mountOrganizedCopies} from './organized-cards.jsx';
 import {mountOrganizedNavigation} from './organized-navigation.jsx';
-import {mountExecutionPreview} from './execution-preview.jsx';
+import {mountExecutionPreview, verifyCopyPreview, verifyTrashPreview} from './execution-preview.jsx';
 import {mountDashboardScanStatus} from './dashboard-scan-status.jsx';
 import {mountDashboardBackup} from './dashboard-backup.jsx';
 import {mountDashboardCatalog} from './dashboard-catalog.jsx';
@@ -53,6 +53,8 @@ globalThis.mountDashboardBackup = mountDashboardBackup;
 globalThis.mountDashboardScanStatus = mountDashboardScanStatus;
 
 globalThis.mountExecutionPreview = mountExecutionPreview;
+globalThis.verifyCopyPreview = verifyCopyPreview;
+globalThis.verifyTrashPreview = verifyTrashPreview;
 
 globalThis.mountOrganizedNavigation = mountOrganizedNavigation;
 
