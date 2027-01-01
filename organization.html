@@ -99,7 +99,13 @@ const workspaceControls=mountWorkspaceControls({
   trash:()=>previewOperation('trash'),
 });
 const make=(tag,cls,text)=>{const el=document.createElement(tag);if(cls)el.className=cls;if(text!==undefined)el.textContent=text;return el;};
-const wallUsers=createWallUsers({host:$('wall-user-controls'),selectedPaths:()=>data?managementItemsFor(data.items,selected).map(item=>item.path):[],locked:()=>saving||operating,changed:reset=>{if(reset)page=0;render();}});
+const wallUsers=createWallUsers({
+  host:$('wall-user-controls'),
+  selectedPaths:()=>data?managementItemsFor(data.items,selected).map(item=>item.path):[],
+  selectedCount:()=>selected.size,
+  locked:()=>saving||operating,
+  changed:reset=>{if(reset)page=0;render();},
+});
 function folderCandidates(limit) {
   const candidates=[];
   if (operating) return candidates;

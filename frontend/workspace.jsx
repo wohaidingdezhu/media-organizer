@@ -1,4 +1,5 @@
 import {mountWallUserControls} from './wall-user-controls.jsx';
+import {reconcileSelection, sameUserFiles} from './user-plan';
 import {mountBasketControls} from './basket-controls.jsx';
 import {mountBatchFolder} from './batch-folder.jsx';
 import {mountBundleReview} from './bundle-review.jsx';
@@ -68,3 +69,4 @@ globalThis.mountPictureViewer = mountPictureViewer;
 globalThis.mountBasketControls = mountBasketControls;
 
 globalThis.mountWallUserControls = mountWallUserControls;
+globalThis.wallUserPlan = {reconcileSelection, sameUserFiles};

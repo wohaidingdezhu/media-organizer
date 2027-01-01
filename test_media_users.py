@@ -117,6 +117,18 @@ class MediaUserTests(unittest.TestCase):
             self.catalog.update({'action':'create','name':'王五','revision':snapshot['revision']})
         self.assertEqual((self.root/NAME).read_bytes(),before)
 
+    def test_batch_receipt_reuses_one_locked_grouping_and_next_request_reads_again(self):
+        owner = self.create()
+        read = mock.Mock(return_value=self.document)
+        catalog = UserCatalog(self.root, read)
+        result = catalog.update({'action': 'assign', 'user_id': owner, **self.selected()})
+        read.assert_called_once_with()
+        self.assertEqual(result['users'][0]['media_count'], 2)
+        self.assertEqual(result['users'][0]['file_count'], 4)
+        self.assertEqual(result, catalog.snapshot())
+        self.assertEqual(read.call_count, 2)
+        self.unchanged()
+
     def test_whole_movie_membership_changes_require_refresh_and_report_mixed_owners(self):
         owner = self.create()
         self.update('assign', user_id=owner, ids=[self.movie])
@@ -410,8 +422,10 @@ setTimeout(()=>{try{
             group['files'].append(record)
         self.update('assign',user_id=owner,ids=[self.movie])
         plan=OrganizationPlan(self.report,self.document)
-        with self.assertRaisesRegex(ValueError,'1–200'):
-            self.catalog.plan(plan,{'ids':[self.movie],'revision':self.catalog.snapshot()['revision']})
+        with mock.patch.object(plan, 'snapshot', wraps=plan.snapshot) as read_plan:
+            with self.assertRaisesRegex(ValueError, '1–200'):
+                self.catalog.plan(plan, {'ids': [self.movie], 'revision': self.catalog.snapshot()['revision']})
+            read_plan.assert_not_called()
         self.assertFalse((self.report/STATE_FILE).exists())
 
     def test_http_management_origin_stale_page_and_rendered_resources(self):
@@ -476,6 +490,31 @@ setTimeout(()=>{try{
     def node(self, code, value=None):
         result=subprocess.run(['node','-e',code],input=json.dumps(value),text=True,encoding='utf-8',capture_output=True)
         self.assertEqual(result.returncode,0,result.stderr)
+
+    def test_frontend_checks_real_plan_and_save_receipt_for_movie_and_photo(self):
+        owner = self.create()
+        ids = [self.movie, self.photo]
+        snapshot = self.update('assign', user_id=owner, ids=ids)
+        params = {'ids': ids, 'revision': snapshot['revision'], 'photo_layout': 'month', 'resolve_names': True}
+        preview = self.catalog.plan(self.plan, params)
+        saved = self.catalog.plan(self.plan, {**params, 'plan_revision': preview['revision'],
+                                             'targets_digest': preview['targets_digest']}, apply=True)
+        self.assertEqual(len(preview['items']), 4)
+        self.node("""
+            const assert = require('node:assert/strict');
+            const {loader, snapshot, ids, preview, saved} = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+            const {matchesPlan, reconcileSelection} = require(loader).loadView('user-plan.ts');
+            const selected = new Map(ids.map(id => [id, snapshot.items.find(unit => unit.id === id)]));
+            const selection = reconcileSelection(snapshot, selected, snapshot.users[0].id);
+            assert(matchesPlan(preview, selection));
+            assert(matchesPlan(saved, selection, preview));
+            assert(!matchesPlan(saved, selection));
+            assert(!matchesPlan({...saved, targets_digest: 'other'}, selection, preview));
+            saved.items[0].after += '.other';
+            assert(!matchesPlan(saved, selection, preview));
+        """, {'loader': str(Path(__file__).resolve().parent / 'frontend' / 'view-test-dom.cjs'),
+              'snapshot': snapshot, 'ids': ids, 'preview': preview, 'saved': saved})
+        self.unchanged()
 
     def test_actual_user_ui_crud_filter_preview_and_error_guards(self):
         server, prefix = self.server()
