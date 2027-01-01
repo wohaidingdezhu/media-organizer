@@ -1,3 +1,4 @@
+import {errorMessage} from './error-message';
 import React, {useState} from 'react';
 import {flushSync} from 'react-dom';
 import {createRoot} from 'react-dom/client';
@@ -84,7 +85,7 @@ export function mountQuickSettings(host, workspace) {
       failed = false;
     } catch (err) {
       failed = true;
-      status = '设置未读取：' + err.message;
+      status = '设置未读取：' + errorMessage(err);
     } finally {
       loading = false;
       refresh();
@@ -114,7 +115,7 @@ export function mountQuickSettings(host, workspace) {
       }
     } catch (err) {
       failed = true;
-      status = err.message;
+      status = errorMessage(err);
     } finally {
       pending = '';
       workspace.lock(false);

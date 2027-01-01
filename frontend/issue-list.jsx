@@ -42,8 +42,8 @@ function exportIssues(issues) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-const IssueList = forwardRef(function IssueList({onError}, ref) {
-  const [issues, setIssues] = useState([]);
+const IssueList = forwardRef(/** @param {{onError: (message: string) => void}} props */ function IssueList({onError}, ref) {
+  const [issues, setIssues] = useState(/** @type {ReturnType<typeof buildIssues>} */ ([]));
   const [loaded, setLoaded] = useState(false);
   const [filters, setFilters] = useState(initialFilters);
   const [selected, setSelected] = useState(new Set());

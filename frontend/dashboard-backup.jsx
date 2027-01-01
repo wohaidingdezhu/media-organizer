@@ -1,3 +1,4 @@
+import {errorMessage} from './error-message';
 import React, {useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 
@@ -23,9 +24,9 @@ async function downloadBackup() {
 function DashboardBackup({restore}) {
   const [action, setAction] = useState('');
   const [status, setStatus] = useState('');
-  const [preview, setPreview] = useState(null);
+  const [preview, setPreview] = useState(/** @type {import('./ui-types').BackupPreview | null} */ (null));
   const inFlight = useRef(false);
-  const chooser = useRef(null);
+  const chooser = useRef(/** @type {HTMLInputElement | null} */ (null));
 
   async function run(name, waiting, task, failurePrefix='') {
     if (inFlight.current) return;
@@ -35,7 +36,7 @@ function DashboardBackup({restore}) {
     try {
       await task();
     } catch (error) {
-      setStatus(failurePrefix + error.message);
+      setStatus(failurePrefix + errorMessage(error));
     } finally {
       inFlight.current = false;
       setAction('');
@@ -79,12 +80,12 @@ function DashboardBackup({restore}) {
           await downloadBackup();
           setStatus('备份已生成，请保存 ZIP 文件。');
         })}>下载备份 ZIP</button>
-      <button type="button" className="ghost" disabled={Boolean(action)} onClick={() => chooser.current.click()}>
+      <button type="button" className="ghost" disabled={Boolean(action)} onClick={() => chooser.current?.click()}>
         选择备份…
       </button>
       <input ref={chooser} id="restore-file" type="file" accept=".zip,application/zip" hidden disabled={Boolean(action)}
         onChange={event => {
-          const file = event.currentTarget.files[0];
+          const file = event.currentTarget.files?.[0];
           event.currentTarget.value = '';
           choose(file);
         }} />

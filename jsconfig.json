@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "checkJs": true,
+    "noImplicitAny": false,
+    "skipLibCheck": false,
+    "types": ["react", "react-dom"],
+    "tsBuildInfoFile": "./node_modules/.cache/ui-js.tsbuildinfo"
+  },
+  "include": ["frontend/**/*.js", "frontend/**/*.jsx", "management_browse.js"]
+}

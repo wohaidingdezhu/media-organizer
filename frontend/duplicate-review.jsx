@@ -1,3 +1,4 @@
+import {errorMessage} from './error-message';
 import React, {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {flushSync} from 'react-dom';
 import {createRoot} from 'react-dom/client';
@@ -91,7 +92,7 @@ function DuplicateGroup({group, keeper, limit, disabled, media, actions, error, 
 
 function DuplicateReview({actions, media}) {
   const [open, setOpen] = useState(false);
-  const [result, setResult] = useState(null);
+  const [result, setResult] = useState(/** @type {import('./ui-types').DuplicateReport | null} */ (null));
   const [loadStatus, setLoadStatus] = useState('');
   const [failed, setFailed] = useState(false);
   const [query, setQuery] = useState('');
@@ -103,7 +104,7 @@ function DuplicateReview({actions, media}) {
   const [previewing, setPreviewing] = useState(false);
   const loading = useRef(false);
   const previewLock = useRef(false);
-  const details = useRef(null);
+  const details = useRef(/** @type {HTMLDetailsElement | null} */ (null));
 
   useLayoutEffect(() => {
     actions.openPanel.current = () => {
@@ -123,7 +124,7 @@ function DuplicateReview({actions, media}) {
     try {
       setResult(await actions.load());
     } catch (error) {
-      setLoadStatus('分组读取失败：' + error.message);
+      setLoadStatus('分组读取失败：' + errorMessage(error));
       setFailed(true);
     } finally {
       loading.current = false;
@@ -149,7 +150,7 @@ function DuplicateReview({actions, media}) {
     try {
       await actions.preview(kept, copies);
     } catch (error) {
-      setErrors(previous => ({...previous, [number]: error.message}));
+      setErrors(previous => ({...previous, [number]: errorMessage(error)}));
     } finally {
       previewLock.current = false;
       setPreviewing(false);

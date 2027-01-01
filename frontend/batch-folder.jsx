@@ -1,9 +1,10 @@
+import {errorMessage} from './error-message';
 import React, {memo} from 'react';
 import {flushSync} from 'react-dom';
 import {createRoot} from 'react-dom/client';
 
 // 保存期间只更新提示和按钮，避免重新生成最多 200 行路径。
-const FolderChanges = memo(function FolderChanges({preview}) {
+function FolderChangesView({preview}) {
   return <ul id="batch-folder-items" className="execution-items">
     {preview?.items.map(item => <li key={item.id}>
       <div className="path">{item.path}</div>
@@ -11,7 +12,8 @@ const FolderChanges = memo(function FolderChanges({preview}) {
       <p className="minor">{item.changed ? '位置变化，保存后为待核对' : '位置未变，保留当前状态'}</p>
     </li>)}
   </ul>;
-});
+}
+const FolderChanges = memo(FolderChangesView);
 
 function BatchFolder({state, actions}) {
   const {folder, count, preview, pending, locked, error, message} = state;
@@ -122,7 +124,7 @@ export function createBatchFolder(dialog, workspace, draw) {
       batch.preview = result;
     } catch (err) {
       if (reader !== batch?.reader) return;
-      batch.error = err.message;
+      batch.error = errorMessage(err);
       batch.message = '核对未完成，勾选和目录输入已保留，可重试。';
     } finally {
       if (reader === batch?.reader) finishCheck();
@@ -142,7 +144,7 @@ export function createBatchFolder(dialog, workspace, draw) {
       close();
     } catch (err) {
       batch.preview = null;
-      batch.error = err.message;
+      batch.error = errorMessage(err);
       batch.message = '保存结果未确认，已保留勾选和目录。请重新预览最新计划后核对。';
     } finally {
       if (batch) batch.pending = '';

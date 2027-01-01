@@ -4,7 +4,7 @@ import {createRoot} from 'react-dom/client';
 import {createBundleReview} from './bundle-review-controller.js';
 
 // 进度更新时只刷新按钮和提示，保留长清单的滚动位置。
-const BundleFiles = memo(function BundleFiles({audit, video, names, formatSize}) {
+function BundleFilesView({audit, video, names, formatSize}) {
   return <ul id="bundle-review-items" className="execution-items">
     {video && <li className="muted">整组复制时，字幕、封面和剧照沿用本组视频的分类目录，保留原名与 extrafanart 子目录。下列附件分类计划仅用于独立处理，不会因整组复制而修改。</li>}
     {!!audit.identity_missing && <li className="warning">{audit.identity_missing} 项缺少扫描身份记录，整组复制前需要重新扫描。</li>}
@@ -24,7 +24,8 @@ const BundleFiles = memo(function BundleFiles({audit, video, names, formatSize})
       <strong>未自动关联 · {file.reason}</strong><div className="path">{file.path}</div>
     </li>)}
   </ul>;
-});
+}
+const BundleFiles = memo(BundleFilesView);
 
 export function BundleReview({state, actions, names, formatSize}) {
   const {anchor, audit, checking, error, reason, disabled, canRetry} = state;

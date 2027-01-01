@@ -1,3 +1,4 @@
+import {errorMessage} from './error-message';
 import React, {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 
@@ -17,8 +18,9 @@ function StatusError({id, message}) {
 }
 
 function Dialog({id, title, error, active, locked, onClose, children}) {
-  const dialog = useRef(null);
+  const dialog = useRef(/** @type {HTMLDialogElement | null} */ (null));
   useLayoutEffect(() => {
+    if (!dialog.current) return;
     if (active && !dialog.current.open) dialog.current.showModal();
     else if (!active && dialog.current.open) dialog.current.close();
   }, [active]);
@@ -39,7 +41,7 @@ function UserOptions({users, filter = false}) {
 }
 
 function MediaCard({item, checked, busy, locked, access, select, notify, reportError}) {
-  const [opening, setOpening] = useState(null);
+  const [opening, setOpening] = useState(/** @type {string | null} */ (null));
   const [failedArt, setFailedArt] = useState('');
   const art = /^(previews|covers)\/[A-Za-z0-9_-]+\.png$/.test(item.preview) && failedArt !== item.preview ? item.preview : '';
   async function open(file, action) {
@@ -49,7 +51,7 @@ function MediaCard({item, checked, busy, locked, access, select, notify, reportE
       const result = await request('api/media/action', {id: file.id, action});
       notify(result.message);
     } catch (error) {
-      reportError(error.message);
+      reportError(errorMessage(error));
     } finally {
       setOpening(null);
     }
@@ -78,18 +80,18 @@ function MediaCard({item, checked, busy, locked, access, select, notify, reportE
 }
 
 function UserWorkspace() {
-  const [data, setData] = useState(null);
+  const [data, setData] = useState(/** @type {import('./ui-types').UserSnapshot | null} */ (null));
   const [busy, setBusy] = useState(false);
   const [operating, setOperating] = useState(true);
-  const [access, setAccess] = useState(null);
+  const [access, setAccess] = useState(/** @type {import('./ui-types').MediaAccess | null} */ (null));
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('正在读取用户分类…');
   const [planLink, setPlanLink] = useState('');
-  const [dialog, setDialog] = useState(null);
+  const [dialog, setDialog] = useState(/** @type {import('./ui-types').UserDialog | null} */ (null));
   const [dialogError, setDialogError] = useState('');
   const [name, setName] = useState('');
-  const [preview, setPreview] = useState(null);
-  const [selected, setSelected] = useState(new Set());
+  const [preview, setPreview] = useState(/** @type {import('./ui-types').PlanPreview | null} */ (null));
+  const [selected, setSelected] = useState(/** @type {Set<string>} */ (new Set()));
   const [owner, setOwner] = useState('');
   const [assign, setAssign] = useState('');
   const [userQuery, setUserQuery] = useState('');
@@ -114,6 +116,7 @@ function UserWorkspace() {
   const locked = busy || operating || !data;
   const canUseSelection = !locked && selected.size > 0 && selected.size <= actionLimit;
 
+  /** @param {import('./ui-types').UserSnapshot} result */
   function accept(result) {
     setData(result);
     const ids = new Set(result.users.map(user => user.id));
@@ -134,7 +137,7 @@ function UserWorkspace() {
     try {
       await task();
     } catch (failure) {
-      onError(failure.message);
+      onError(errorMessage(failure));
     } finally {
       inFlight.current = false;
       setBusy(false);
@@ -155,6 +158,10 @@ function UserWorkspace() {
   }
   useEffect(() => { refresh(); }, []);
 
+  /**
+   * @param {import('./ui-types').UserDialog['type']} type
+   * @param {import('./ui-types').UserDialog['user']} [user]
+   */
   function startDialog(type, user) {
     setDialogError('');
     setName(user?.name || '');
@@ -307,7 +314,7 @@ function UserWorkspace() {
       <div className="actions">
         <button type="button" id="user-delete-cancel" disabled={busy} onClick={closeDialog}>取消</button>
         <button type="button" id="user-delete-confirm" className="danger" disabled={locked || !dialog?.user}
-          onClick={() => change({action: 'delete', user_id: dialog.user.id}, true)}>确认删除用户名</button>
+          onClick={() => dialog?.type === 'delete' && dialog.user && change({action: 'delete', user_id: dialog.user.id}, true)}>确认删除用户名</button>
       </div>
     </Dialog>
     <Dialog id="user-plan-dialog" title="核对用户名分类计划" error={dialog?.type === 'plan' ? dialogError : ''}

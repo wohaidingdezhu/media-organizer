@@ -2,17 +2,23 @@ import React from 'react';
 import {createPortal, flushSync} from 'react-dom';
 import {createRoot} from 'react-dom/client';
 
+/** @type {React.CSSProperties} */
 const surface = {boxSizing: 'border-box', overflowWrap: 'anywhere', padding: 24,
   border: '1px solid #d7d3e3', borderRadius: 16, background: '#fcfcfe', color: '#272a36'};
+/** @type {React.CSSProperties} */
 const trashSurface = {...surface, display: 'flex', flexDirection: 'column', width: 'min(680px,92vw)',
   maxHeight: '90vh', overflow: 'hidden', wordBreak: 'break-word'};
+/** @type {React.CSSProperties} */
 const trashContent = {flex: 1, minHeight: 0, overflowX: 'hidden', overflowY: 'auto',
   overflowWrap: 'anywhere', wordBreak: 'break-word'};
+/** @type {React.CSSProperties} */
 const trashActions = {display: 'flex', gap: 12, justifyContent: 'flex-end', flexWrap: 'wrap',
   flex: 'none', background: '#fcfcfe', padding: '14px 0 0'};
 const control = {padding: '10px 16px', border: '1px solid #d7d3e3', borderRadius: 8, cursor: 'pointer'};
+/** @type {React.CSSProperties} */
 const compareSurface = {...surface, width: 'min(1100px,94vw)', maxHeight: '90vh', overflowX: 'hidden', overflowY: 'auto'};
 const compareGrid = {display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(min(280px,100%),1fr))', gap: 20};
+/** @type {React.CSSProperties} */
 const compareImage = {display: 'block', width: '100%', height: '45vh', objectFit: 'contain', background: '#eeebf4'};
 
 function TrashDialog({state, refs, actions}) {

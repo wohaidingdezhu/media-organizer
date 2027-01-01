@@ -1,7 +1,9 @@
+import {errorMessage} from './error-message';
 import React, {useEffect, useRef, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 
 const pageSize = 20;
+/** @type {Array<[import('./ui-types').StorageView, string, string | null]>} */
 const views = [
   ['folders', '原文件夹', 'folder'],
   ['roots', '扫描来源', null],
@@ -41,11 +43,11 @@ function StoragePanel({actions, operations}) {
   const [open, setOpen] = useState(false);
   const [status, setStatus] = useState('');
   const [failed, setFailed] = useState(false);
-  const [data, setData] = useState(null);
-  const [view, setView] = useState('folders');
+  const [data, setData] = useState(/** @type {import('./ui-types').StorageReport | null} */ (null));
+  const [view, setView] = useState(/** @type {import('./ui-types').StorageView} */ ('folders'));
   const [page, setPage] = useState(0);
   const loading = useRef(false);
-  const select = useRef(null);
+  const select = useRef(/** @type {HTMLSelectElement | null} */ (null));
 
   async function load() {
     if (loading.current || data) return;
@@ -56,7 +58,7 @@ function StoragePanel({actions, operations}) {
       setData(await actions.load());
       setStatus('');
     } catch (error) {
-      setStatus('空间分析读取失败：' + error.message);
+      setStatus('空间分析读取失败：' + errorMessage(error));
       setFailed(true);
     } finally {
       loading.current = false;
@@ -67,7 +69,7 @@ function StoragePanel({actions, operations}) {
   }, [open]);
 
   const largest = view === 'largest';
-  const field = views.find(([key]) => key === view)[2];
+  const field = views.find(([key]) => key === view)?.[2];
   const rows = data?.[view] || [];
   const pages = Math.max(1, Math.ceil(rows.length / pageSize));
   const current = Math.min(page, pages - 1);
@@ -90,7 +92,7 @@ function StoragePanel({actions, operations}) {
     {data && <div id="storage-warnings">{data.warnings.map((warning, i) => <p className="warning" key={i}>{warning}</p>)}</div>}
     <div className="manage-controls">
       <select id="storage-view" ref={select} aria-label="空间统计维度" value={view}
-        onChange={event => { setView(event.target.value); setPage(0); }}>
+        onChange={event => { setView(views.find(([key]) => key === event.currentTarget.value)?.[0] ?? 'folders'); setPage(0); }}>
         {views.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
       </select>
       {failed && <button id="storage-retry" type="button" onClick={load}>重新读取空间分析</button>}

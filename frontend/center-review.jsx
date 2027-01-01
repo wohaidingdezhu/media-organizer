@@ -3,7 +3,7 @@ import {createPortal, flushSync} from 'react-dom';
 import {createRoot} from 'react-dom/client';
 import {CenterArtwork, PreviewRepair} from './center-artwork.jsx';
 
-const ReviewFile = React.memo(function ReviewFile({entry, artwork, repair, group, first, exact, checked, canTrash, canPlay, canKeep, actions}) {
+function ReviewFileView({entry, artwork, repair, group, first, exact, checked, canTrash, canPlay, canKeep, actions}) {
   const {file, owner, facts} = entry;
   return <article className="review-file">
     <label className="review-pick">
@@ -32,7 +32,8 @@ const ReviewFile = React.memo(function ReviewFile({entry, artwork, repair, group
     </button>
     <p className="muted">{file.path}</p>
   </article>;
-});
+}
+const ReviewFile = React.memo(ReviewFileView);
 
 function ReviewGroup({group, state, actions}) {
   const {exact, dismissed, busy} = state;

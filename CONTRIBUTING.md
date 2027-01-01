@@ -101,9 +101,13 @@ python -m unittest test_photo_bundle_audit test_movie_bundle_audit test_library_
 4. 等待 GitHub Actions 的 macOS/Windows、Python 3.9/3.12/3.14 全部通过；桌面安装包与原生窗口测试也必须全部通过。汇总检查 `Dual-platform compatibility` 成功才允许合并。
 
 macOS 安装 `requirements.txt` 后运行 `./.venv/bin/python -m unittest -v`，验证共用媒体路径；原生降级测试另需编译 Mac 原生组件。应用启动脚本与资料库入口都必须使用同一项目 `.venv`。
-两平台开发环境使用 Node.js 22+。首次运行 `npm ci` 安装前端构建和测试依赖。修改 `frontend/` 或它导入的共享脚本（例如根目录的 `management_browse.js`）后运行 `npm run build:ui`，把生成的 `issue_list_bundle.js` 和源码一起提交。两平台 CI 会重新构建并检查产物是否与提交一致。应用运行不依赖 Node.js。
+两平台开发环境使用 Node.js 22+。首次运行 `npm ci` 安装前端构建和测试依赖。修改 `frontend/` 或它导入的共享脚本（例如根目录的 `management_browse.js`）后先运行 `npm run typecheck`，再运行 `npm run build:ui`，把生成的 `issue_list_bundle.js` 和源码一起提交。两平台 CI 会重新构建并检查产物是否与提交一致。应用运行不依赖 Node.js。
 Windows 先运行 `安装Windows依赖.bat`，再运行 `.\.venv\Scripts\python.exe -X utf8 -m unittest -v`。
 完整矩阵在 PR 提交更新与 main 推送时执行；开发分支的单独 push 不再重复启动同一套检查。合并前核实 PR，合并后还须核对 main 推送的实际运行结果，并明确区分两者，不能用 PR 成功代替主分支结果。
+
+`npm run typecheck` 使用项目锁定的 TypeScript。它对 `frontend/` 下的 TS 和 TSX 执行严格检查，对现有 JS、JSX 及 `management_browse.js` 打开 `checkJs`，允许旧代码中未标注的参数隐式推断为 any。两组都检查空值和类型声明，只在 `node_modules/.cache/` 保存本地增量信息。可运行 `npm run typecheck -- --force` 强制全量检查。前端类型只描述字段约定，接口返回值仍需运行时校验。
+
+PR 更新时取消同一 PR 的过期检查。独立的 `React and TypeScript` 任务与双平台矩阵并行执行，类型、测试或打包失败都会阻止汇总检查通过。只有 GitHub 明确标注 macOS ARM64 容量不足、对应任务均未执行任何步骤且其余业务检查通过时，默认分支上的 `retry-macos.yml` 才会为当前仓库的最新提交申请一次失败任务重试。手动取消、旧提交、外部仓库 PR 和真正的测试失败都不重试。重试脚本只读取默认分支的代码，可以用 `node --test .github/scripts/retry-macos.test.cjs` 离线验证。
 
 CI 使用 setup-python/setup-node 的 pip/npm 下载缓存，仍执行依赖安装、`npm ci` 和前端重建；不缓存虚拟环境、`node_modules`、测试结果或安装包。依赖清单变化会更新缓存键。完整六组平台/Python 矩阵和三组桌面检查保持不变。
 `python -X utf8 ci_tests.py --workers 2` 使用标准 unittest 发现全部用例，再按整个模块分配给最多两个独立进程，避免同一模块的 fixture 被拆开；重复发现的用例也保留。所有进程结束后才汇总，测试失败、导入失败、进程异常或未发现测试都会失败；平台跳过原因继续逐项输出。可用 `--workers 1` 对照同一组测试，原来的 `python -m unittest -v` 仍可直接使用。并行仅用于生成样例测试，不改变应用的扫描或文件操作并发。
