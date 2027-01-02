@@ -38,6 +38,12 @@ def expand(operations, job):
         if (child.get('queue_parent') != job['id'] or child.get('queue') or not child.get('planned_items')
                 or child.get('mode') != 'copy' or child.get('quick') is not True or child.get('bundle')):
             raise ValueError('分批任务与子批次不一致')
+        # 子批次完成后必须有每个文件的成功记录，排队中的批次还不能有处理结果。
+        if child['status'] == 'complete' and (len(child['items']) != child['total']
+                                              or any(item['status'] != 'success' for item in child['items'])):
+            raise ValueError('已完成的子批次缺少完整成功记录，请核对操作记录')
+        if child['status'] == 'queued' and child['items']:
+            raise ValueError('排队中的子批次已有处理结果，请核对操作记录')
         result['items'].extend(child['items'])
         result['planned_items'].extend(child['planned_items'])
         done += child['status'] == 'complete'
