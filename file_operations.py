@@ -930,19 +930,23 @@ class FileOperations:
         """Caller holds self.lock; record is an already validated disk journal."""
         if not isinstance(identifier, str) or len(identifier) != 24 or any(char not in "0123456789abcdef" for char in identifier):
             raise ValueError("操作记录不存在")
-        if identifier in self.jobs:
-            job = json.loads(json.dumps(self.jobs[identifier]))
+        local = self.jobs.get(identifier)
+        if local is None:
+            local = _ACTIVE_JOBS.get((self.report_key, identifier))
+        if local is not None:
+            job = json.loads(json.dumps(local))
             if job["status"] == "running":
                 job["stop_requested"] = self._stop_requested(identifier)
-            if job.get("queue"):
-                from copy_queue import expand
-                job = expand(self, job)
-            return job
-        active = _ACTIVE_JOBS.get((self.report_key, identifier))
-        if active is not None:
-            job = json.loads(json.dumps(active))
-            job["stop_requested"] = self._stop_requested(identifier)
-            if job.get("queue"):
+            if record is not None and (record.get("queue") or job.get("queue")):
+                # 同一把锁内，历史查询已经逐一校验过子批次。仅复用本次读取的明细，
+                # 保留内存中的停止请求和写盘失败状态，不跨轮缓存进度。
+                if any(job.get(key) != record.get(key) for key in ("queue", "batch_ids", "total")):
+                    raise ValueError("分批任务记录与已确认清单不一致，请核对操作记录")
+                for key in ("items", "planned_items", "batch_count", "completed_batches"):
+                    job[key] = record[key]
+                if record.get("error"):
+                    job.setdefault("error", record["error"])
+            elif job.get("queue"):
                 from copy_queue import expand
                 job = expand(self, job)
             return job
@@ -973,7 +977,7 @@ class FileOperations:
             finally:
                 os.close(descriptor)
         jobs, warnings = [], []
-        known_ids = set(names)
+        children, expected_children = {}, {}
         for identifier in names:
             try:
                 # Read and expand journals under the same lock as their writers.
@@ -981,12 +985,19 @@ class FileOperations:
                 with self.lock:
                     entry = self._read_job(identifier)
                     if entry.get('queue_parent'):
-                        if entry['queue_parent'] not in known_ids:
-                            raise ValueError('子批次缺少主任务记录，请核对')
+                        children.setdefault(entry['queue_parent'], set()).add(identifier)
                         continue
-                    jobs.append(self._snapshot(identifier, entry))
+                    job = self._snapshot(identifier, entry)
+                    if job.get('queue'):
+                        expected_children[identifier] = set(job['batch_ids'])
+                    jobs.append(job)
             except (OSError, ValueError, TypeError) as error:
                 warnings.append("记录 " + identifier + " 读取失败：" + str(error))
+        # 主任务文件名存在并不代表它包含这个子批次。读完后核对，避免依赖目录顺序。
+        for parent, keys in children.items():
+            unmatched = keys - expected_children.get(parent, set())
+            if unmatched:
+                warnings.append(f"记录 {parent} 有 {len(unmatched)} 个子批次无法匹配，请核对主任务和子批次记录。")
         jobs.sort(key=lambda job: (job["status"] in {"running", "external_running"}, str(job.get("created_at", ""))), reverse=True)
         return {"jobs": jobs, "warnings": warnings}
 

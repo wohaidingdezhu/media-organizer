@@ -220,28 +220,100 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(answers[0]['warnings'], [])
         self.assertEqual(answers[0]['jobs'][0]['id'], job['id'])
 
-    def test_reopened_queue_history_does_not_expand_parent_twice(self):
+    def test_queue_progress_expands_once_per_poll_without_caching_child_journals(self):
         report, document, plan, _, ops = self.batch_sample()
         preview = ops.quick_preview(str(self.destination), True)
         queued = []
         with mock.patch('file_operations.threading.Thread.start', autospec=True, side_effect=queued.append):
             job = ops.start(preview['token'])
-        try:
-            ops.request_stop(job['id'])
-        finally:
-            queued[0].run()
         reopened = FileOperations(report, MediaActions(document), lambda: plan)
-        with mock.patch.object(reopened, '_read_job', wraps=reopened._read_job) as reading:
-            history = reopened.history()
-        reads = [call.args[0] for call in reading.call_args_list]
-        self.assertEqual(reads.count(job['id']), 1, 'history reloaded and expanded the same parent journal')
-        for child in job['batch_ids']:
-            self.assertEqual(reads.count(child), 2, 'validate each child once through its parent and once as a history entry')
-        self.assertEqual(history['warnings'], [])
-        self.assertEqual(history['record_count'], 1)
-        self.assertEqual(history['jobs'][0]['status'], 'cancelled')
-        self.assertEqual(len(history['jobs'][0]['planned_items']), 202)
-        self.assertFalse(history['jobs'][0]['items'])
+
+        def poll(service, status, stopping=False):
+            with mock.patch.object(service, '_read_job', wraps=service._read_job) as reading:
+                history = service.history()
+            reads = [call.args[0] for call in reading.call_args_list]
+            self.assertEqual(reads.count(job['id']), 1)
+            for child in job['batch_ids']:
+                self.assertEqual(reads.count(child), 2, 'one parent expansion plus independent child validation')
+            self.assertEqual(history['warnings'], [])
+            self.assertEqual(history['record_count'], 1)
+            current, = history['jobs']
+            self.assertEqual(current['status'], status)
+            if status == 'running':
+                self.assertEqual(current['stop_requested'], stopping)
+            self.assertEqual(len(current['planned_items']), 202)
+            self.assertEqual(current['completed_batches'], 0)
+            self.assertFalse(current['items'])
+            current['planned_items'].clear()
+
+        try:
+            poll(ops, 'running')
+            poll(reopened, 'running')
+            ops.request_stop(job['id'])
+            poll(ops, 'running', stopping=True)
+            poll(reopened, 'running', stopping=True)
+        finally:
+            ops.request_stop(job['id'])
+            queued[0].run()
+        poll(ops, 'cancelled')
+        poll(reopened, 'cancelled')
+        # 写入最终状态失败时，不能用旧的磁盘状态覆盖内存中的失败提示。
+        local = ops.jobs[job['id']]
+        with mock.patch.dict(local, status='stopped', error='模拟日志写入失败'):
+            stopped, = ops.history()['jobs']
+            self.assertEqual(stopped['status'], 'stopped')
+            self.assertEqual(stopped['error'], '模拟日志写入失败')
+        journal = report / 'operations' / (job['id'] + '.json')
+        record = json.loads(journal.read_text(encoding='utf-8'))
+        record['batch_ids'].reverse()
+        ops._save_job(record)
+        self.assertTrue(ops.history()['warnings'], 'disk order no longer matches the confirmed queue')
+        self.assertFalse(list(self.destination.iterdir()))
+
+    def test_detached_child_warns_even_if_its_parent_filename_exists(self):
+        _, _, _, _, ops = self.batch_sample(1)
+        parent = 'a' * 24
+        ops._save_job(dict(id=parent, mode='copy', status='cancelled', items=[], total=1))
+        for key in ('0' * 24, 'f' * 24):
+            ops._save_job(dict(id=key, queue_parent=parent, mode='copy', quick=True,
+                               status='queued', items=[], total=1))
+        history = ops.history()
+        self.assertEqual([job['id'] for job in history['jobs']], [parent])
+        self.assertEqual(len(history['warnings']), 1)
+        self.assertIn(parent, history['warnings'][0])
+        self.assertIn('2 个子批次', history['warnings'][0])
+        with self.assertRaisesRegex(ValueError, '操作记录'):
+            ops.quick_preview(str(self.destination), True)
+        self.assertFalse(list(self.destination.iterdir()))
+
+    def test_queue_does_not_count_incomplete_or_contradictory_child_results(self):
+        _, _, _, _, ops = self.setup_workflow()
+        parent = dict(id='a' * 24, mode='copy', quick=True, queue=True, status='stopped',
+                      batch_ids=['b' * 24, 'c' * 24], items=[], total=201)
+        ops._save_job(parent)
+
+        def completed_child(key, numbers):
+            planned = [dict(path=str(self.source / f'{n}.jpg'), target=str(self.destination / f'{n}.jpg'))
+                       for n in numbers]
+            return dict(id=key, queue_parent=parent['id'], mode='copy', quick=True, status='complete',
+                        planned_items=planned, total=len(planned), items=[dict(item, status='success') for item in planned])
+
+        ops._save_job(completed_child(parent['batch_ids'][0], range(200)))
+        child = completed_child(parent['batch_ids'][1], [200])
+        ops._save_job(child)
+        self.assertEqual(len(ops.history()['handled']['copy']), 201)
+        for status, results in [('complete', []), ('complete', [dict(child['items'][0], status='failed')]),
+                                ('queued', child['items'])]:
+            with self.subTest(status=status, results=results):
+                ops._save_job(dict(child, status=status, items=results))
+                history = ops.history()
+                self.assertTrue(history['warnings'])
+                self.assertFalse(history['jobs'])
+                self.assertFalse(history['handled']['copy'])
+                with self.assertRaisesRegex(ValueError, '操作记录'):
+                    ops.quick_preview(str(self.destination), True)
+        ops._save_job(child)
+        self.assertFalse(ops.history()['warnings'])
         self.assertFalse(list(self.destination.iterdir()))
 
     def test_terminal_queue_state_waits_for_snapshot_lock_in_success_and_failure(self):
